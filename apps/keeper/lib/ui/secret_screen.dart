@@ -53,42 +53,55 @@ class _SecretScreenState extends State<SecretScreen> {
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: Column(children: [
-            Expanded(
-              child: isSeed
-                  ? GridView.count(
-                      key: const Key('seed-grid'),
-                      crossAxisCount: 3,
-                      childAspectRatio: 2.6,
-                      children: [
-                        for (var i = 0; i < words.length; i++)
-                          Card(
-                            child: Center(
-                              child: Text('${i + 1}. ${words[i]}',
-                                  style: const TextStyle(fontFamily: 'monospace')),
+          child: Column(
+            children: [
+              Expanded(
+                child: isSeed
+                    ? GridView.count(
+                        key: const Key('seed-grid'),
+                        crossAxisCount: 3,
+                        childAspectRatio: 2.6,
+                        children: [
+                          for (var i = 0; i < words.length; i++)
+                            Card(
+                              child: Center(
+                                child: Text(
+                                  '${i + 1}. ${words[i]}',
+                                  style: const TextStyle(
+                                    fontFamily: 'monospace',
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
-                      ],
-                    )
-                  : SingleChildScrollView(
-                      // Plain Text: no selection, no copy, no PROCESS_TEXT.
-                      child: Text(widget.secret,
+                        ],
+                      )
+                    : SingleChildScrollView(
+                        // Plain Text: no selection, no copy, no PROCESS_TEXT.
+                        child: Text(
+                          widget.secret,
                           key: const Key('secret-text'),
-                          style: const TextStyle(fontFamily: 'monospace', fontSize: 20)),
-                    ),
-            ),
-            Text('Hides in ${_left}s. Screenshots are blocked.',
-                style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                key: const Key('done'),
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Done'),
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 20,
+                          ),
+                        ),
+                      ),
               ),
-            ),
-          ]),
+              Text(
+                'Hides in ${_left}s. Screenshots are blocked.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  key: const Key('done'),
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Done'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

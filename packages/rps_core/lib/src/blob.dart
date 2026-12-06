@@ -31,8 +31,15 @@ class BlobHeader {
   final Uint8List streamPrefix; // 16 bytes
   final Uint8List raw;
 
-  BlobHeader._(this.entryId, this.type, this.chunkSize, this.wrappedDek,
-      this.recoveryWrap, this.streamPrefix, this.raw);
+  BlobHeader._(
+    this.entryId,
+    this.type,
+    this.chunkSize,
+    this.wrappedDek,
+    this.recoveryWrap,
+    this.streamPrefix,
+    this.raw,
+  );
 
   /// Bytes the keeper binds as AAD when wrapping the DEK with the Keystore key.
   static Uint8List wrapAad(Uint8List entryId) =>
@@ -70,12 +77,12 @@ Future<Uint8List> sealBlob({
   if (chunkSize < _minChunk || chunkSize > _maxChunk) {
     throw ArgumentError('chunkSize out of range');
   }
-  if (wrappedDek.length > _maxWrap ||
-      (recoveryWrap?.length ?? 0) > _maxWrap) {
+  if (wrappedDek.length > _maxWrap || (recoveryWrap?.length ?? 0) > _maxWrap) {
     throw ArgumentError('wrap too large');
   }
-  final prefix =
-      Uint8List.fromList(SecretKeyData.random(length: _prefixLen).bytes);
+  final prefix = Uint8List.fromList(
+    SecretKeyData.random(length: _prefixLen).bytes,
+  );
 
   final rec = recoveryWrap ?? Uint8List(0);
   final header = Uint8List.fromList([
@@ -154,9 +161,16 @@ Future<Uint8List> sealBlob({
   p += _prefixLen;
   final raw = Uint8List.fromList(b.sublist(0, p));
   return (
-    BlobHeader._(entryId, SecretType.values[typeIdx], chunkSize, wrapped, rec,
-        prefix, raw),
-    p
+    BlobHeader._(
+      entryId,
+      SecretType.values[typeIdx],
+      chunkSize,
+      wrapped,
+      rec,
+      prefix,
+      raw,
+    ),
+    p,
   );
 }
 

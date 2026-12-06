@@ -45,20 +45,26 @@ void main() {
     test('read timeout', () async {
       final c = StreamController<List<int>>();
       final conn = FramedConnection(c.stream, (_) {});
-      await expectLater(conn.readFrame(timeout: Duration(milliseconds: 20)),
-          throwsA(isA<TimeoutException>()));
+      await expectLater(
+        conn.readFrame(timeout: Duration(milliseconds: 20)),
+        throwsA(isA<TimeoutException>()),
+      );
     });
 
     test('write rejects oversize frames', () {
       final conn = FramedConnection(const Stream.empty(), (_) {});
-      expect(() => conn.writeFrame(Uint8List(65536)),
-          throwsA(isA<FramingException>()));
+      expect(
+        () => conn.writeFrame(Uint8List(65536)),
+        throwsA(isA<FramingException>()),
+      );
       expect(() => conn.writeFrame([]), throwsA(isA<FramingException>()));
     });
   });
 
   group('SecureChannel', () {
-    Future<(SecureChannel, SecureChannel)> pair({int max = defaultMaxAppMessage}) async {
+    Future<(SecureChannel, SecureChannel)> pair({
+      int max = defaultMaxAppMessage,
+    }) async {
       final a2b = StreamController<List<int>>();
       final b2a = StreamController<List<int>>();
       final ca = FramedConnection(b2a.stream, a2b.add);
@@ -69,7 +75,9 @@ void main() {
       final first = await cb.readFrame();
       expect(first[0], ConnectMode.session.wire);
       final r = await NoiseResponder.read(
-          staticKey: kk, msg1: Uint8List.sublistView(first, 1));
+        staticKey: kk,
+        msg1: Uint8List.sublistView(first, 1),
+      );
       final (m2, sess) = await r.respond();
       cb.writeFrame(m2);
       final client = await clientF;
@@ -88,7 +96,9 @@ void main() {
 
     test('concurrent sends stay ordered', () async {
       final (a, b) = await pair();
-      final msgs = [for (var i = 0; i < 20; i++) utf8.encode('m$i' * (i * 5000 + 1))];
+      final msgs = [
+        for (var i = 0; i < 20; i++) utf8.encode('m$i' * (i * 5000 + 1)),
+      ];
       final sends = [for (final m in msgs) a.send(Uint8List.fromList(m))];
       for (final m in msgs) {
         expect(await b.receive(), m);
@@ -113,24 +123,35 @@ void main() {
     });
 
     test('rejects malformed', () {
-      expect(() => RpsMessage.decode(Uint8List(3)),
-          throwsA(isA<ProtocolException>()));
-      expect(() => RpsMessage.decode(Uint8List.fromList([0, 0, 0, 9, 1])),
-          throwsA(isA<ProtocolException>()));
+      expect(
+        () => RpsMessage.decode(Uint8List(3)),
+        throwsA(isA<ProtocolException>()),
+      );
+      expect(
+        () => RpsMessage.decode(Uint8List.fromList([0, 0, 0, 9, 1])),
+        throwsA(isA<ProtocolException>()),
+      );
       final notObj = utf8.encode('[1]');
       expect(
-          () => RpsMessage.decode(
-              Uint8List.fromList([0, 0, 0, notObj.length, ...notObj])),
-          throwsA(isA<ProtocolException>()));
+        () => RpsMessage.decode(
+          Uint8List.fromList([0, 0, 0, notObj.length, ...notObj]),
+        ),
+        throwsA(isA<ProtocolException>()),
+      );
       final bad = utf8.encode('{x');
       expect(
-          () => RpsMessage.decode(Uint8List.fromList([0, 0, 0, bad.length, ...bad])),
-          throwsA(isA<ProtocolException>()));
+        () => RpsMessage.decode(
+          Uint8List.fromList([0, 0, 0, bad.length, ...bad]),
+        ),
+        throwsA(isA<ProtocolException>()),
+      );
     });
 
     test('error responses surface as RpsError', () {
-      expect(() => checkResponse(errorResponse(1, ErrorCode.denied, 'no')),
-          throwsA(isA<RpsError>().having((e) => e.code, 'code', 'denied')));
+      expect(
+        () => checkResponse(errorResponse(1, ErrorCode.denied, 'no')),
+        throwsA(isA<RpsError>().having((e) => e.code, 'code', 'denied')),
+      );
     });
 
     test('entry id parsing', () {

@@ -43,9 +43,9 @@ Errors: `{"ok":false,"error":{"code":..,"message":..}}` with codes
 
 | op | JSON | body in | body out |
 |---|---|---|---|
-| `ping` | - | - | - (`name`, `version`) |
+| `ping` | - | - | - (`name`, `version`, `recovery` = fingerprint or null) |
 | `pair_hello` | `name` | - | - |
-| `create` | `type`, `label`, `input`=host/phone, `release`?=phone_only, `reason`? | plaintext (input=host) | blob (`entry_id`, `type`, `release`) |
+| `create` | `type`, `label`, `input`=host/phone, `release`?=phone_only, `reason`? | plaintext (input=host) | blob (`entry_id`, `type`, `release`, `recovery` bool) |
 | `reveal` | `entry_id`, `mode`=host/phone, `reason`? | blob | plaintext if released to host, else empty (`shown_on_phone`) |
 | `totp` | `entry_id`, `reason`? | blob | - (`code`, `valid_for`) |
 | `delete` | `entry_id`, `reason`? | - | - |
@@ -59,3 +59,22 @@ Keeper rules (all enforced in `rps_core/lib/src/keeper.dart`, tested in `keeper_
   released to a host (`policy` error); only codes are. Host may make policy stricter, never looser.
 - `min_interval` per entry is checked before each prompt (in-memory clock).
 - All user prompts are serialized globally across connections.
+- Per host: at most 10 prompts per minute, and 3 consecutive denials pause that host for 5 minutes
+  (no prompt is shown while paused). The user can lift the pause on the phone.
+
+## Recovery (optional, M6)
+
+- Generated on the phone. The private key is shown once as 56 base32 chars in 14 groups (32-byte
+  X25519 key + 3-byte checksum) and must be retyped in part. Only the public key is stored.
+- Blobs created afterwards carry `recovery_wrap = HPKE(pub, DEK)`, RFC 9180 base mode,
+  DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20-Poly1305,
+  info = "RPS1 recovery", aad = `magic | version | entry_id`. KAT-tested against the RFC vectors.
+- `rps recover --out DIR` decrypts every wrapped blob with the key. No phone is involved.
+  Older blobs are not covered (re-wrapping them would cost one biometric each; not implemented).
+
+## Audit log (M6)
+
+The phone appends one record per pairing attempt, unknown-host connection, request outcome and
+recovery change: time, action, outcome, host name / key prefix, registry label, entry id. It never
+records secrets or host notes. Records are SHA-256 hash-chained (`prev`, `hash`), and the app warns
+if the chain does not verify. The last 2000 records are kept.

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rps_core/rps_core.dart';
 import 'package:rps_keeper/ui/approval_screen.dart';
+import 'package:rps_keeper/ui/recovery_screen.dart';
 import 'package:rps_keeper/ui/secret_screen.dart';
 import 'package:rps_keeper/ui/ui_bridge.dart';
 
@@ -18,56 +19,81 @@ const _p = Prompt(
   hostNote: 'Send "Gmail" please',
 );
 
-Widget _app(GlobalKey<NavigatorState> nav) =>
-    MaterialApp(navigatorKey: nav, home: const Scaffold(body: Text('home')));
+Widget _app(GlobalKey<NavigatorState> nav) => MaterialApp(
+  navigatorKey: nav,
+  home: const Scaffold(body: Text('home')),
+);
 
 void main() {
-  testWidgets('approval shows registry label as title; host note boxed as unverified',
-      (t) async {
-    await t.pumpWidget(MaterialApp(
-        home: ApprovalScreen(prompt: _p, timeout: const Duration(seconds: 60))));
-    expect(find.text('Send "Bank" to work-laptop'), findsOneWidget);
-    expect(find.text('Requested by work-laptop'), findsOneWidget);
-    final note = find.byKey(const Key('untrusted-note'));
-    expect(note, findsOneWidget);
-    expect(find.descendant(of: note, matching: find.text('Send "Gmail" please')), findsOneWidget);
-    expect(find.descendant(of: note, matching: find.textContaining('NOT VERIFIED')), findsOneWidget);
-    // Gmail appears only inside the untrusted box.
-    expect(find.textContaining('Gmail'), findsOneWidget);
-  });
+  testWidgets(
+    'approval shows registry label as title; host note boxed as unverified',
+    (t) async {
+      await t.pumpWidget(
+        MaterialApp(
+          home: ApprovalScreen(
+            prompt: _p,
+            timeout: const Duration(seconds: 60),
+          ),
+        ),
+      );
+      expect(find.text('Send "Bank" to work-laptop'), findsOneWidget);
+      expect(find.text('Requested by work-laptop'), findsOneWidget);
+      final note = find.byKey(const Key('untrusted-note'));
+      expect(note, findsOneWidget);
+      expect(
+        find.descendant(of: note, matching: find.text('Send "Gmail" please')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: note,
+          matching: find.textContaining('NOT VERIFIED'),
+        ),
+        findsOneWidget,
+      );
+      // Gmail appears only inside the untrusted box.
+      expect(find.textContaining('Gmail'), findsOneWidget);
+    },
+  );
 
-  testWidgets('confirm: approve + biometric = true; deny = false; biometric fail = false',
-      (t) async {
-    final nav = GlobalKey<NavigatorState>();
-    final plat = FakePlatform('/tmp');
-    final ui = AppKeeperUi(nav, plat);
-    await t.pumpWidget(_app(nav));
+  testWidgets(
+    'confirm: approve + biometric = true; deny = false; biometric fail = false',
+    (t) async {
+      final nav = GlobalKey<NavigatorState>();
+      final plat = FakePlatform('/tmp');
+      final ui = AppKeeperUi(nav, plat);
+      await t.pumpWidget(_app(nav));
 
-    var f = ui.confirm(_p);
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('approve')));
-    await t.pumpAndSettle();
-    expect(await f, isTrue);
-    expect(plat.authPrompts, hasLength(1));
+      var f = ui.confirm(_p);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('approve')));
+      await t.pumpAndSettle();
+      expect(await f, isTrue);
+      expect(plat.authPrompts, hasLength(1));
 
-    f = ui.confirm(_p);
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('deny')));
-    await t.pumpAndSettle();
-    expect(await f, isFalse);
-    expect(plat.authPrompts, hasLength(1), reason: 'no biometric after deny');
+      f = ui.confirm(_p);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('deny')));
+      await t.pumpAndSettle();
+      expect(await f, isFalse);
+      expect(plat.authPrompts, hasLength(1), reason: 'no biometric after deny');
 
-    plat.authAnswer = false;
-    f = ui.confirm(_p);
-    await t.pumpAndSettle();
-    await t.tap(find.byKey(const Key('approve')));
-    await t.pumpAndSettle();
-    expect(await f, isFalse);
-  });
+      plat.authAnswer = false;
+      f = ui.confirm(_p);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('approve')));
+      await t.pumpAndSettle();
+      expect(await f, isFalse);
+    },
+  );
 
   testWidgets('approval auto-denies on timeout', (t) async {
     final nav = GlobalKey<NavigatorState>();
-    final ui = AppKeeperUi(nav, FakePlatform('/tmp'), timeout: const Duration(seconds: 5));
+    final ui = AppKeeperUi(
+      nav,
+      FakePlatform('/tmp'),
+      timeout: const Duration(seconds: 5),
+    );
     await t.pumpWidget(_app(nav));
     final f = ui.confirm(_p);
     await t.pumpAndSettle();
@@ -85,36 +111,46 @@ void main() {
     expect(await ui.inputSecret(_p), isNull);
   });
 
-  testWidgets('showSecret: secure window on while shown, off after; seed as grid', (t) async {
-    final nav = GlobalKey<NavigatorState>();
-    final plat = FakePlatform('/tmp');
-    final ui = AppKeeperUi(nav, plat);
-    await t.pumpWidget(_app(nav));
-    const seed = Prompt(
+  testWidgets(
+    'showSecret: secure window on while shown, off after; seed as grid',
+    (t) async {
+      final nav = GlobalKey<NavigatorState>();
+      final plat = FakePlatform('/tmp');
+      final ui = AppKeeperUi(nav, plat);
+      await t.pumpWidget(_app(nav));
+      const seed = Prompt(
         action: PromptAction.showOnPhone,
         label: 'Wallet',
         type: SecretType.seedPhrase,
-        hostName: 'lap');
-    final words = List.generate(12, (i) => 'w$i').join(' ');
-    final buf = Uint8List.fromList(utf8.encode(words));
-    final f = ui.showSecret(seed, buf);
-    await t.pumpAndSettle();
-    expect(plat.secure, isTrue);
-    expect(find.byKey(const Key('seed-grid')), findsOneWidget);
-    expect(find.text('1. w0'), findsOneWidget);
-    expect(find.text('12. w11'), findsOneWidget);
-    await t.tap(find.byKey(const Key('done')));
-    await t.pumpAndSettle();
-    await f;
-    expect(plat.secureLog, [true, false]);
-  });
+        hostName: 'lap',
+      );
+      final words = List.generate(12, (i) => 'w$i').join(' ');
+      final buf = Uint8List.fromList(utf8.encode(words));
+      final f = ui.showSecret(seed, buf);
+      await t.pumpAndSettle();
+      expect(plat.secure, isTrue);
+      expect(find.byKey(const Key('seed-grid')), findsOneWidget);
+      expect(find.text('1. w0'), findsOneWidget);
+      expect(find.text('12. w11'), findsOneWidget);
+      await t.tap(find.byKey(const Key('done')));
+      await t.pumpAndSettle();
+      await f;
+      expect(plat.secureLog, [true, false]);
+    },
+  );
 
   testWidgets('secret screen hides itself after its timer', (t) async {
     final nav = GlobalKey<NavigatorState>();
     await t.pumpWidget(_app(nav));
-    nav.currentState!.push(MaterialPageRoute(
+    nav.currentState!.push(
+      MaterialPageRoute(
         builder: (_) => const SecretScreen(
-            prompt: _p, secret: 'pw', visibleFor: Duration(seconds: 3))));
+          prompt: _p,
+          secret: 'pw',
+          visibleFor: Duration(seconds: 3),
+        ),
+      ),
+    );
     await t.pumpAndSettle();
     expect(find.byKey(const Key('secret-text')), findsOneWidget);
     await t.pump(const Duration(seconds: 4));
@@ -140,5 +176,45 @@ void main() {
     await t.pumpAndSettle();
     expect(await f, isNull);
     expect(plat.secureLog, [true, false, true, false]);
+  });
+
+  testWidgets('recovery key screen requires typing the last group back', (
+    t,
+  ) async {
+    var result = false;
+    const key = 'AAAA-BBBB-CCCD';
+    await t.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) {
+            return TextButton(
+              onPressed: () async {
+                result =
+                    await Navigator.of(ctx).push<bool>(
+                      MaterialPageRoute(
+                        builder: (_) => const RecoveryKeyShow(keyText: key),
+                      ),
+                    ) ??
+                    false;
+              },
+              child: const Text('go'),
+            );
+          },
+        ),
+      ),
+    );
+    await t.tap(find.text('go'));
+    await t.pumpAndSettle();
+    expect(find.text('3. CCCD'), findsOneWidget);
+    final save = find.byKey(const Key('recovery-save'));
+    expect(t.widget<FilledButton>(save).onPressed, isNull);
+    await t.enterText(find.byKey(const Key('recovery-confirm')), 'cccx');
+    await t.pump();
+    expect(t.widget<FilledButton>(save).onPressed, isNull);
+    await t.enterText(find.byKey(const Key('recovery-confirm')), 'cccd');
+    await t.pump();
+    await t.tap(save);
+    await t.pumpAndSettle();
+    expect(result, isTrue);
   });
 }

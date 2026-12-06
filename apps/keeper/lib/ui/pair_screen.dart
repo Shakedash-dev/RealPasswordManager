@@ -30,7 +30,8 @@ class _PairScreenState extends State<PairScreen> {
     });
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
-      if (_offer != null && widget.controller.keeper.activeOffer == null &&
+      if (_offer != null &&
+          widget.controller.keeper.activeOffer == null &&
           widget.controller.hosts.length == _hostsAtStart) {
         setState(() {}); // expired or burnt; show state
       } else {
@@ -49,7 +50,9 @@ class _PairScreenState extends State<PairScreen> {
   void dispose() {
     _tick?.cancel();
     widget.controller.removeListener(_onChange);
-    if (widget.controller.keeper.activeOffer == _offer) widget.controller.cancelPairing();
+    if (widget.controller.keeper.activeOffer == _offer) {
+      widget.controller.cancelPairing();
+    }
     super.dispose();
   }
 
@@ -58,62 +61,86 @@ class _PairScreenState extends State<PairScreen> {
     final o = _offer;
     final text = Theme.of(context).textTheme;
     final active = o != null && widget.controller.keeper.activeOffer == o;
-    final left = o == null ? 0 : o.expiresAt.difference(DateTime.now()).inSeconds.clamp(0, 999);
+    final left = o == null
+        ? 0
+        : o.expiresAt.difference(DateTime.now()).inSeconds.clamp(0, 999);
     return Scaffold(
       appBar: AppBar(title: const Text('Pair a computer')),
       body: SafeArea(
-        child: ListView(padding: const EdgeInsets.all(24), children: [
-          Text('On the computer run:', style: text.bodyLarge),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.all(12),
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            child: const SelectableText('rps pair --scan',
-                style: TextStyle(fontFamily: 'monospace')),
-          ),
-          const SizedBox(height: 4),
-          Text('and point its camera at this code, or paste the text below into `rps pair -`.',
-              style: text.bodySmall),
-          const SizedBox(height: 24),
-          if (o == null)
-            const Center(child: CircularProgressIndicator())
-          else if (!active)
-            Center(
-              child: Column(children: [
-                const Text('This code has expired or was used.'),
-                TextButton(
-                  onPressed: () async {
-                    final n = await widget.controller.startPairing();
-                    setState(() => _offer = n);
-                  },
-                  child: const Text('New code'),
-                ),
-              ]),
-            )
-          else ...[
-            Center(
-              child: Container(
-                color: Colors.white,
-                padding: const EdgeInsets.all(12),
-                child: QrImageView(
-                  key: const Key('pair-qr'),
-                  data: o.toQr(),
-                  size: 260,
-                ),
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            Text('On the computer run:', style: text.bodyLarge),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: const SelectableText(
+                'rps pair --scan',
+                style: TextStyle(fontFamily: 'monospace'),
               ),
             ),
-            const SizedBox(height: 12),
-            Center(child: Text('Expires in ${left}s - single use', style: text.bodySmall)),
-            const SizedBox(height: 16),
-            ExpansionTile(
-              title: const Text('Show code as text'),
-              children: [SelectableText(o.toQr(), style: const TextStyle(fontFamily: 'monospace'))],
+            const SizedBox(height: 4),
+            Text(
+              'and point its camera at this code, or paste the text below into `rps pair -`.',
+              style: text.bodySmall,
             ),
-            const SizedBox(height: 16),
-            Text('Address: ${o.address}', style: text.bodySmall),
-            Text('Phone key: ${hexEncode(o.keeperPub).substring(0, 16)}...', style: text.bodySmall),
+            const SizedBox(height: 24),
+            if (o == null)
+              const Center(child: CircularProgressIndicator())
+            else if (!active)
+              Center(
+                child: Column(
+                  children: [
+                    const Text('This code has expired or was used.'),
+                    TextButton(
+                      onPressed: () async {
+                        final n = await widget.controller.startPairing();
+                        setState(() => _offer = n);
+                      },
+                      child: const Text('New code'),
+                    ),
+                  ],
+                ),
+              )
+            else ...[
+              Center(
+                child: Container(
+                  color: Colors.white,
+                  padding: const EdgeInsets.all(12),
+                  child: QrImageView(
+                    key: const Key('pair-qr'),
+                    data: o.toQr(),
+                    size: 260,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Center(
+                child: Text(
+                  'Expires in ${left}s - single use',
+                  style: text.bodySmall,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ExpansionTile(
+                title: const Text('Show code as text'),
+                children: [
+                  SelectableText(
+                    o.toQr(),
+                    style: const TextStyle(fontFamily: 'monospace'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text('Address: ${o.address}', style: text.bodySmall),
+              Text(
+                'Phone key: ${hexEncode(o.keeperPub).substring(0, 16)}...',
+                style: text.bodySmall,
+              ),
+            ],
           ],
-        ]),
+        ),
       ),
     );
   }

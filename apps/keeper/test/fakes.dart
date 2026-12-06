@@ -26,12 +26,15 @@ class FakePlatform implements KeeperPlatform {
   @override
   Future<String> deviceName() async => 'Test Pixel';
   @override
-  Future<void> startForegroundService(String status) async => serviceStatus = status;
+  Future<void> startForegroundService(String status) async =>
+      serviceStatus = status;
   @override
   Future<void> stopForegroundService() async => serviceStatus = null;
   @override
-  Future<bool> bringToFront(Prompt p, {Duration timeout = const Duration(seconds: 60)}) async =>
-      frontAnswer;
+  Future<bool> bringToFront(
+    Prompt p, {
+    Duration timeout = const Duration(seconds: 60),
+  }) async => frontAnswer;
   @override
   Future<bool> authenticate(Prompt p) async {
     authPrompts.add(p);

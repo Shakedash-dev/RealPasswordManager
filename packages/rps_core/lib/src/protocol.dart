@@ -140,8 +140,11 @@ Uint8List entryIdFromWire(Object? v) {
   }
 }
 
-RpsMessage okResponse(Object? id, [Map<String, dynamic>? extra, Uint8List? body]) =>
-    RpsMessage({'id': id, 'ok': true, ...?extra}, body);
+RpsMessage okResponse(
+  Object? id, [
+  Map<String, dynamic>? extra,
+  Uint8List? body,
+]) => RpsMessage({'id': id, 'ok': true, ...?extra}, body);
 
 RpsMessage errorResponse(Object? id, String code, String message) =>
     RpsMessage({

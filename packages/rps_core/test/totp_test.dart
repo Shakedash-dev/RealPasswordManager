@@ -23,23 +23,36 @@ void main() {
   vectors.forEach((t, codes) {
     for (final alg in TotpAlgorithm.values) {
       test('RFC 6238 t=$t $alg', () async {
-        final p = TotpParams(Uint8List.fromList(utf8.encode(seeds[alg]!)),
-            digits: 8, algorithm: alg);
+        final p = TotpParams(
+          Uint8List.fromList(utf8.encode(seeds[alg]!)),
+          digits: 8,
+          algorithm: alg,
+        );
         final c = await totpAt(
-            p, DateTime.fromMillisecondsSinceEpoch(t * 1000, isUtc: true));
+          p,
+          DateTime.fromMillisecondsSinceEpoch(t * 1000, isUtc: true),
+        );
         expect(c.code, codes[alg.index]);
       });
     }
   });
 
   test('base32 + otpauth parsing', () async {
-    expect(utf8.decode(base32Decode('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ')),
-        '12345678901234567890');
-    expect(utf8.decode(base32Decode('gezd gnbv gy3t qojq gezd gnbv gy3t qojq')),
-        '12345678901234567890');
+    expect(
+      utf8.decode(base32Decode('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ')),
+      '12345678901234567890',
+    );
+    expect(
+      utf8.decode(base32Decode('gezd gnbv gy3t qojq gezd gnbv gy3t qojq')),
+      '12345678901234567890',
+    );
     final p = TotpParams.parse(
-        'otpauth://totp/Ex:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=30&algorithm=SHA1&issuer=Ex');
-    final c = await totpAt(p, DateTime.fromMillisecondsSinceEpoch(59000, isUtc: true));
+      'otpauth://totp/Ex:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8&period=30&algorithm=SHA1&issuer=Ex',
+    );
+    final c = await totpAt(
+      p,
+      DateTime.fromMillisecondsSinceEpoch(59000, isUtc: true),
+    );
     expect(c.code, '94287082');
     expect(c.validForSeconds, 1);
     final bare = TotpParams.parse('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');

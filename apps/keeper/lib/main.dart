@@ -36,8 +36,14 @@ class KeeperApp extends StatelessWidget {
       navigatorKey: navigatorKey,
       theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
       darkTheme: ThemeData(
-          colorSchemeSeed: Colors.indigo, brightness: Brightness.dark, useMaterial3: true),
-      home: HomeScreen(controller: controller, activePrompt: vault.activePrompt),
+        colorSchemeSeed: Colors.indigo,
+        brightness: Brightness.dark,
+        useMaterial3: true,
+      ),
+      home: HomeScreen(
+        controller: controller,
+        activePrompt: vault.activePrompt,
+      ),
     );
   }
 }

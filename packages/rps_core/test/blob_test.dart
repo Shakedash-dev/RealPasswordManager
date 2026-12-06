@@ -16,13 +16,14 @@ void main() {
 
   Future<Uint8List> seal(Uint8List pt, {int chunk = 1024, Uint8List? rec}) =>
       sealBlob(
-          entryId: id,
-          type: SecretType.file,
-          wrappedDek: wrap,
-          dek: dek,
-          plaintext: pt,
-          chunkSize: chunk,
-          recoveryWrap: rec);
+        entryId: id,
+        type: SecretType.file,
+        wrappedDek: wrap,
+        dek: dek,
+        plaintext: pt,
+        chunkSize: chunk,
+        recoveryWrap: rec,
+      );
 
   group('roundtrip', () {
     for (final n in [0, 1, 1023, 1024, 1025, 5000, 70000]) {
@@ -56,8 +57,11 @@ void main() {
       final blob = await seal(rnd(2500));
       for (var i = 0; i < blob.length; i++) {
         final bad = Uint8List.fromList(blob)..[i] ^= 0x01;
-        await expectLater(openBlob(bad, dek), throwsA(anything),
-            reason: 'flip at byte $i accepted');
+        await expectLater(
+          openBlob(bad, dek),
+          throwsA(anything),
+          reason: 'flip at byte $i accepted',
+        );
       }
     });
     test('truncating at chunk boundary is rejected', () async {
@@ -91,16 +95,19 @@ void main() {
     test('header from another entry spliced in is rejected', () async {
       final a = await seal(rnd(100));
       final other = await sealBlob(
-          entryId: rnd(16, 55),
-          type: SecretType.file,
-          wrappedDek: wrap,
-          dek: dek,
-          plaintext: rnd(100),
-          chunkSize: 1024);
+        entryId: rnd(16, 55),
+        type: SecretType.file,
+        wrappedDek: wrap,
+        dek: dek,
+        plaintext: rnd(100),
+        chunkSize: 1024,
+      );
       final (_, sa) = parseBlobHeader(a);
       final (_, so) = parseBlobHeader(other);
-      final franken =
-          Uint8List.fromList([...other.sublist(0, so), ...a.sublist(sa)]);
+      final franken = Uint8List.fromList([
+        ...other.sublist(0, so),
+        ...a.sublist(sa),
+      ]);
       expect(openBlob(franken, dek), throwsA(anything));
     });
   });
@@ -119,13 +126,15 @@ void main() {
     });
     test('bad args', () {
       expect(
-          () => sealBlob(
-              entryId: Uint8List(15),
-              type: SecretType.note,
-              wrappedDek: wrap,
-              dek: dek,
-              plaintext: Uint8List(1)),
-          throwsArgumentError);
+        () => sealBlob(
+          entryId: Uint8List(15),
+          type: SecretType.note,
+          wrappedDek: wrap,
+          dek: dek,
+          plaintext: Uint8List(1),
+        ),
+        throwsArgumentError,
+      );
     });
   });
 }

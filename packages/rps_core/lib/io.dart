@@ -9,16 +9,23 @@ import 'rps_core.dart';
 /// Wraps a socket as a [FramedConnection].
 FramedConnection framedSocket(Socket s) {
   s.setOption(SocketOption.tcpNoDelay, true);
-  return FramedConnection(s, s.add, close: () async {
-    try {
-      await s.flush();
-    } catch (_) {}
-    s.destroy();
-  });
+  return FramedConnection(
+    s,
+    s.add,
+    close: () async {
+      try {
+        await s.flush();
+      } catch (_) {}
+      s.destroy();
+    },
+  );
 }
 
-Future<FramedConnection> connectTcp(String host, int port,
-    {Duration timeout = const Duration(seconds: 10)}) async {
+Future<FramedConnection> connectTcp(
+  String host,
+  int port, {
+  Duration timeout = const Duration(seconds: 10),
+}) async {
   return framedSocket(await Socket.connect(host, port, timeout: timeout));
 }
 
@@ -43,8 +50,12 @@ class KeeperServer {
     _server.listen(_onSocket);
   }
 
-  static Future<KeeperServer> bind(Keeper keeper,
-      {Object address = '0.0.0.0', int port = 0, int maxConnections = 8}) async {
+  static Future<KeeperServer> bind(
+    Keeper keeper, {
+    Object address = '0.0.0.0',
+    int port = 0,
+    int maxConnections = 8,
+  }) async {
     final s = await ServerSocket.bind(address, port);
     return KeeperServer._(keeper, s, maxConnections);
   }

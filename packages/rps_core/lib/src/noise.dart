@@ -38,12 +38,15 @@ class NoiseKeyPair {
 }
 
 Future<Uint8List> _dhFn(NoiseKeyPair local, Uint8List remotePub) async {
-  final kp = SimpleKeyPairData(local.priv,
-      publicKey: SimplePublicKey(local.pub, type: KeyPairType.x25519),
-      type: KeyPairType.x25519);
+  final kp = SimpleKeyPairData(
+    local.priv,
+    publicKey: SimplePublicKey(local.pub, type: KeyPairType.x25519),
+    type: KeyPairType.x25519,
+  );
   final s = await X25519().sharedSecretKey(
-      keyPair: kp,
-      remotePublicKey: SimplePublicKey(remotePub, type: KeyPairType.x25519));
+    keyPair: kp,
+    remotePublicKey: SimplePublicKey(remotePub, type: KeyPairType.x25519),
+  );
   final out = Uint8List.fromList(await s.extractBytes());
   if (out.every((b) => b == 0)) throw NoiseException('degenerate DH output');
   return out;
@@ -75,8 +78,12 @@ Uint8List _nonce(int n) {
 }
 
 Future<Uint8List> _enc(Uint8List k, int n, List<int> ad, List<int> pt) async {
-  final box = await _chacha.encrypt(pt,
-      secretKey: SecretKey(k), nonce: _nonce(n), aad: ad);
+  final box = await _chacha.encrypt(
+    pt,
+    secretKey: SecretKey(k),
+    nonce: _nonce(n),
+    aad: ad,
+  );
   return Uint8List.fromList([...box.cipherText, ...box.mac.bytes]);
 }
 
@@ -84,10 +91,14 @@ Future<Uint8List> _dec(Uint8List k, int n, List<int> ad, Uint8List ct) async {
   if (ct.length < _tag) throw NoiseException('short ciphertext');
   try {
     final pt = await _chacha.decrypt(
-        SecretBox(ct.sublist(0, ct.length - _tag),
-            nonce: _nonce(n), mac: Mac(ct.sublist(ct.length - _tag))),
-        secretKey: SecretKey(k),
-        aad: ad);
+      SecretBox(
+        ct.sublist(0, ct.length - _tag),
+        nonce: _nonce(n),
+        mac: Mac(ct.sublist(ct.length - _tag)),
+      ),
+      secretKey: SecretKey(k),
+      aad: ad,
+    );
     return Uint8List.fromList(pt);
   } on SecretBoxAuthenticationError {
     throw NoiseException('decryption failed');
@@ -156,7 +167,11 @@ class NoiseSession {
   final Uint8List remoteStatic;
 
   NoiseSession._(
-      this._sendKey, this._recvKey, this.handshakeHash, this.remoteStatic);
+    this._sendKey,
+    this._recvKey,
+    this.handshakeHash,
+    this.remoteStatic,
+  );
 
   Future<Uint8List> encrypt(Uint8List pt) async {
     if (pt.length + _tag > noiseMaxMessage) {
@@ -210,7 +225,10 @@ class NoiseInitiator {
     out.add(await sym.encryptAndHash(staticKey.pub));
     await sym.mixKey(await _dhFn(staticKey, remoteStatic)); // ss
     out.add(await sym.encryptAndHash(payload ?? Uint8List(0)));
-    return (NoiseInitiator._(sym, staticKey, e, remoteStatic, psk), out.toBytes());
+    return (
+      NoiseInitiator._(sym, staticKey, e, remoteStatic, psk),
+      out.toBytes(),
+    );
   }
 
   /// Consumes message 2 (`<- e, ee, se`), returns the session and payload.

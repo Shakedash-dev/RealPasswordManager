@@ -4,10 +4,12 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
+import 'audit.dart';
 import 'blob.dart';
 import 'framing.dart';
 import 'noise.dart';
 import 'protocol.dart';
+import 'recovery.dart';
 import 'registry.dart';
 import 'totp.dart';
 import 'vault.dart';
@@ -33,18 +35,25 @@ class PairingOffer {
   final String name;
   final DateTime expiresAt;
   int failedAttempts = 0;
-  PairingOffer._(this.keeperPub, this.psk, this.address, this.name, this.expiresAt);
+  PairingOffer._(
+    this.keeperPub,
+    this.psk,
+    this.address,
+    this.name,
+    this.expiresAt,
+  );
 
   String toQr() => jsonEncode({
-        'v': 1,
-        'pub': hexEncode(keeperPub),
-        'psk': hexEncode(psk),
-        'addr': address,
-        'name': name,
-      });
+    'v': 1,
+    'pub': hexEncode(keeperPub),
+    'psk': hexEncode(psk),
+    'addr': address,
+    'name': name,
+  });
 
   static ({Uint8List pub, Uint8List psk, String addr, String name}) parseQr(
-      String s) {
+    String s,
+  ) {
     final Object? j;
     try {
       j = jsonDecode(s);
@@ -59,7 +68,12 @@ class PairingOffer {
     if (pub.length != 32 || psk.length != 32) {
       throw const FormatException('bad key length in pairing code');
     }
-    return (pub: pub, psk: psk, addr: j['addr'] as String, name: j['name'] as String);
+    return (
+      pub: pub,
+      psk: psk,
+      addr: j['addr'] as String,
+      name: j['name'] as String,
+    );
   }
 }
 
@@ -68,7 +82,26 @@ const _maxPairFailures = 5;
 const _maxLabel = 200;
 const _maxNote = 200;
 
-Uint8List _random(int n) => Uint8List.fromList(SecretKeyData.random(length: n).bytes);
+/// Per-host limits against prompt spamming by a compromised computer.
+class KeeperLimits {
+  final int promptsPerHostPerMinute;
+  final int denialsBeforeLockout;
+  final Duration lockout;
+  const KeeperLimits({
+    this.promptsPerHostPerMinute = 10,
+    this.denialsBeforeLockout = 3,
+    this.lockout = const Duration(minutes: 5),
+  });
+}
+
+class _HostRate {
+  final prompts = <DateTime>[];
+  int denials = 0;
+  DateTime? lockedUntil;
+}
+
+Uint8List _random(int n) =>
+    Uint8List.fromList(SecretKeyData.random(length: n).bytes);
 
 /// Keeper logic. Pure Dart: the app wires in a [KeyVault], [KeeperUi], state
 /// persistence and a network listener that hands connections to [serve].
@@ -82,9 +115,12 @@ class Keeper {
   final DateTime Function() now;
   final Duration handshakeTimeout;
   final Duration idleTimeout;
+  final KeeperLimits limits;
+  final void Function(AuditEvent)? onAudit;
 
   PairingOffer? _offer;
   final _lastPrompt = <String, DateTime>{};
+  final _hostRates = <String, _HostRate>{};
   Future<void> _promptLock = Future.value();
 
   Keeper({
@@ -97,16 +133,23 @@ class Keeper {
     DateTime Function()? now,
     this.handshakeTimeout = const Duration(seconds: 15),
     this.idleTimeout = const Duration(minutes: 5),
-  })  : state = state ?? KeeperState(),
-        now = now ?? DateTime.now;
+    this.limits = const KeeperLimits(),
+    this.onAudit,
+  }) : state = state ?? KeeperState(),
+       now = now ?? DateTime.now;
 
   PairingOffer? get activeOffer =>
       (_offer != null && now().isBefore(_offer!.expiresAt)) ? _offer : null;
 
   /// Opens a pairing window. Replaces any previous offer.
   PairingOffer startPairing({required String address}) =>
-      _offer = PairingOffer._(staticKey.pub, _random(32), address, name,
-          now().add(pairingTtl));
+      _offer = PairingOffer._(
+        staticKey.pub,
+        _random(32),
+        address,
+        name,
+        now().add(pairingTtl),
+      );
 
   void cancelPairing() => _offer = null;
 
@@ -116,6 +159,99 @@ class Keeper {
   }
 
   Future<void> _persist() async => onStateChanged?.call(state);
+
+  void _audit(
+    String action,
+    String outcome, {
+    TrustedHost? host,
+    Uint8List? hostKey,
+    String? label,
+    String? entryId,
+    String? detail,
+  }) {
+    onAudit?.call(
+      AuditEvent(
+        time: now(),
+        action: action,
+        outcome: outcome,
+        host: host?.name,
+        hostKey: hexEncode(host?.pub ?? hostKey ?? const <int>[])
+            .padRight(16)
+            .substring(0, 16)
+            .trim(),
+        label: label,
+        entryId: entryId,
+        detail: detail,
+      ),
+    );
+  }
+
+  /// Sets or clears the recovery public key. Affects blobs created later.
+  Future<void> setRecoveryKey(Uint8List? pub) async {
+    if (pub != null && pub.length != 32) {
+      throw ArgumentError('bad recovery key');
+    }
+    state.recoveryPub = pub == null ? null : Uint8List.fromList(pub);
+    _audit(
+      'recovery',
+      pub == null ? 'disabled' : 'enabled',
+      detail: pub == null ? null : await recoveryFingerprint(pub),
+    );
+    await _persist();
+  }
+
+  /// Lifts per-host lockouts (user action on the phone).
+  void clearLockouts() => _hostRates.clear();
+
+  /// Remaining lockout for [host], or null.
+  Duration? lockoutFor(Uint8List hostPub) {
+    final until = _hostRates[hexEncode(hostPub)]?.lockedUntil;
+    if (until == null) return null;
+    final d = until.difference(now());
+    return d.isNegative ? null : d;
+  }
+
+  void _hostGate(TrustedHost host) {
+    final r = _hostRates.putIfAbsent(host.pubHex, _HostRate.new);
+    final t = now();
+    if (r.lockedUntil != null && t.isBefore(r.lockedUntil!)) {
+      throw RpsError(
+        ErrorCode.rateLimited,
+        'too many denied requests; ${host.name} is paused for ${r.lockedUntil!.difference(t).inSeconds + 1}s',
+      );
+    }
+    r.prompts.removeWhere((p) => t.difference(p) >= const Duration(minutes: 1));
+    if (r.prompts.length >= limits.promptsPerHostPerMinute) {
+      throw RpsError(
+        ErrorCode.rateLimited,
+        'too many requests from ${host.name}; wait a minute',
+      );
+    }
+    r.prompts.add(t);
+  }
+
+  /// Runs a prompting operation under the global prompt lock with host
+  /// limits applied, and counts denials toward a lockout.
+  Future<T> _guarded<T>(
+    TrustedHost host,
+    EntryRecord? rec,
+    Future<T> Function() f,
+  ) => _exclusive(() async {
+    _hostGate(host);
+    if (rec != null) _rateCheck(rec);
+    final r = _hostRates[host.pubHex]!;
+    try {
+      final v = await f();
+      r.denials = 0;
+      return v;
+    } on VaultDenied {
+      if (++r.denials >= limits.denialsBeforeLockout) {
+        r.denials = 0;
+        r.lockedUntil = now().add(limits.lockout);
+      }
+      rethrow;
+    }
+  });
 
   /// Serializes everything that may show UI, so a second host cannot stack a
   /// prompt behind (or in front of) one the user is looking at.
@@ -148,7 +284,11 @@ class Keeper {
       case ConnectMode.session:
         final r = await NoiseResponder.read(staticKey: staticKey, msg1: msg1);
         final host = state.hosts[hexEncode(r.remoteStatic)];
-        if (host == null) return null; // unknown host: no msg2, no data
+        if (host == null) {
+          // Unknown host: no msg2, no data.
+          _audit('connect', 'rejected_unknown_host', hostKey: r.remoteStatic);
+          return null;
+        }
         final (m2, sess) = await r.respond();
         conn.writeFrame(m2);
         return (SecureChannel(conn, sess), host);
@@ -160,11 +300,16 @@ class Keeper {
   }
 
   Future<(SecureChannel, TrustedHost)?> _acceptPairing(
-      FramedConnection conn, Uint8List msg1) async {
+    FramedConnection conn,
+    Uint8List msg1,
+  ) async {
     final offer = activeOffer;
     if (offer == null) return null;
     final r = await NoiseResponder.read(
-        staticKey: staticKey, msg1: msg1, psk: offer.psk);
+      staticKey: staticKey,
+      msg1: msg1,
+      psk: offer.psk,
+    );
     final (m2, sess) = await r.respond();
     conn.writeFrame(m2);
     final ch = SecureChannel(conn, sess);
@@ -174,6 +319,7 @@ class Keeper {
     try {
       hello = RpsMessage.decode(await ch.receive(timeout: handshakeTimeout));
     } catch (_) {
+      _audit('pair', 'bad_psk', hostKey: r.remoteStatic);
       if (++offer.failedAttempts >= _maxPairFailures && _offer == offer) {
         _offer = null;
       }
@@ -185,22 +331,37 @@ class Keeper {
         hostName is! String ||
         hostName.isEmpty ||
         hostName.length > _maxLabel) {
-      await ch.send(errorResponse(id, ErrorCode.badRequest, 'expected pair_hello').encode());
+      await ch.send(
+        errorResponse(id, ErrorCode.badRequest, 'expected pair_hello').encode(),
+      );
       return null;
     }
     // Single use: burn before asking, so two racing hosts cannot both pair.
     if (_offer != offer) return null;
     _offer = null;
-    final ok = await _exclusive(() => ui.confirm(Prompt(
-        action: PromptAction.pair, label: hostName, hostName: hostName)));
+    final ok = await _exclusive(
+      () => ui.confirm(
+        Prompt(action: PromptAction.pair, label: hostName, hostName: hostName),
+      ),
+    );
     if (!ok) {
-      await ch.send(errorResponse(id, ErrorCode.denied, 'pairing declined').encode());
+      _audit('pair', 'denied', hostKey: r.remoteStatic, label: hostName);
+      await ch.send(
+        errorResponse(id, ErrorCode.denied, 'pairing declined').encode(),
+      );
       return null;
     }
-    final host = TrustedHost(pub: r.remoteStatic, name: hostName, pairedAt: now());
+    final host = TrustedHost(
+      pub: r.remoteStatic,
+      name: hostName,
+      pairedAt: now(),
+    );
     state.hosts[host.pubHex] = host;
+    _audit('pair', 'approved', host: host);
     await _persist();
-    await ch.send(okResponse(id, {'name': name, 'version': protocolVersion}).encode());
+    await ch.send(
+      okResponse(id, {'name': name, 'version': protocolVersion}).encode(),
+    );
     return (ch, host);
   }
 
@@ -211,6 +372,14 @@ class Keeper {
       // Host may have been revoked while connected.
       if (!state.hosts.containsKey(host.pubHex)) return;
       final id = req.json['id'];
+      final op = req.json['op'];
+      // Resolve the label before handling: delete removes the record.
+      final eid = req.json['entry_id'];
+      final label =
+          (eid is String ? state.entries[eid]?.label : null) ??
+          (op == Op.create && req.json['label'] is String
+              ? req.json['label'] as String
+              : null);
       RpsMessage resp;
       try {
         resp = await handle(req, host);
@@ -222,6 +391,22 @@ class Keeper {
         resp = errorResponse(id, ErrorCode.mismatch, 'blob does not match key');
       } catch (e) {
         resp = errorResponse(id, ErrorCode.internal, 'internal error');
+      }
+      if (op != Op.ping) {
+        final ok = resp.json['ok'] == true;
+        final err = resp.json['error'];
+        _audit(
+          op == Op.reveal && resp.json['shown_on_phone'] == true
+              ? 'show'
+              : '$op',
+          ok ? 'approved' : (err is Map ? '${err['code']}' : 'error'),
+          host: host,
+          label: label,
+          entryId: ok && op == Op.create
+              ? resp.json['entry_id'] as String?
+              : (eid is String ? eid : null),
+          detail: ok ? null : (err is Map ? '${err['message']}' : null),
+        );
       }
       final enc = resp.encode();
       try {
@@ -240,7 +425,13 @@ class Keeper {
     final id = j['id'];
     switch (j['op']) {
       case Op.ping:
-        return okResponse(id, {'name': name, 'version': protocolVersion});
+        return okResponse(id, {
+          'name': name,
+          'version': protocolVersion,
+          'recovery': state.recoveryPub == null
+              ? null
+              : await recoveryFingerprint(state.recoveryPub!),
+        });
       case Op.create:
         return _create(id, j, req.body, host);
       case Op.reveal:
@@ -290,19 +481,29 @@ class Keeper {
     final t = now();
     final min = Duration(seconds: rec.policy.minIntervalSeconds);
     if (last != null && t.difference(last) < min) {
-      throw RpsError(ErrorCode.rateLimited,
-          'try again in ${(min - t.difference(last)).inSeconds + 1}s');
+      throw RpsError(
+        ErrorCode.rateLimited,
+        'try again in ${(min - t.difference(last)).inSeconds + 1}s',
+      );
     }
     _lastPrompt[rec.idHex] = t;
   }
 
   Future<Uint8List> _decrypt(
-      EntryRecord rec, BlobHeader h, Uint8List blob, Prompt p) async {
+    EntryRecord rec,
+    BlobHeader h,
+    Uint8List blob,
+    Prompt p,
+  ) async {
     if (!await vault.containsKey(rec.alias)) {
       throw RpsError(ErrorCode.internal, 'key missing on phone');
     }
     final dek = await vault.open(
-        rec.alias, h.wrappedDek, BlobHeader.wrapAad(rec.id), p);
+      rec.alias,
+      h.wrappedDek,
+      BlobHeader.wrapAad(rec.id),
+      p,
+    );
     try {
       return await openBlob(blob, dek);
     } on BlobFormatException {
@@ -312,8 +513,12 @@ class Keeper {
     }
   }
 
-  Future<RpsMessage> _create(Object? id, Map<String, dynamic> j,
-      Uint8List body, TrustedHost host) async {
+  Future<RpsMessage> _create(
+    Object? id,
+    Map<String, dynamic> j,
+    Uint8List body,
+    TrustedHost host,
+  ) async {
     final type = typeFromWire(j['type']);
     final label = j['label'];
     if (label is! String || label.trim().isEmpty || label.length > _maxLabel) {
@@ -338,13 +543,14 @@ class Keeper {
       createdBy: host.pubHex,
     );
     final prompt = Prompt(
-        action: PromptAction.create,
-        label: rec.label,
-        type: type,
-        hostName: host.name,
-        hostNote: _note(j));
+      action: PromptAction.create,
+      label: rec.label,
+      type: type,
+      hostName: host.name,
+      hostNote: _note(j),
+    );
 
-    return _exclusive(() async {
+    return _guarded(host, null, () async {
       final Uint8List plaintext;
       if (input == 'phone') {
         final p = await ui.inputSecret(prompt);
@@ -358,30 +564,40 @@ class Keeper {
           try {
             TotpParams.parseBytes(plaintext);
           } on FormatException catch (e) {
-            throw RpsError(ErrorCode.badRequest, 'bad TOTP secret: ${e.message}');
+            throw RpsError(
+              ErrorCode.badRequest,
+              'bad TOTP secret: ${e.message}',
+            );
           }
         }
         await vault.createKey(rec.alias, policy.auth);
         final dek = _random(32);
         try {
-          final wrapped =
-              await vault.seal(rec.alias, dek, BlobHeader.wrapAad(rec.id), prompt);
+          final wrapped = await vault.seal(
+            rec.alias,
+            dek,
+            BlobHeader.wrapAad(rec.id),
+            prompt,
+          );
+          final rp = state.recoveryPub;
           final blob = await sealBlob(
-              entryId: rec.id,
-              type: type,
-              wrappedDek: wrapped,
-              dek: dek,
-              plaintext: plaintext);
+            entryId: rec.id,
+            type: type,
+            wrappedDek: wrapped,
+            dek: dek,
+            plaintext: plaintext,
+            recoveryWrap: rp == null
+                ? null
+                : await recoveryWrapDek(rp, rec.id, dek),
+          );
           state.entries[rec.idHex] = rec;
           await _persist();
-          return okResponse(
-              id,
-              {
-                'entry_id': rec.idHex,
-                'type': typeToWire(type),
-                'release': releaseToWire(policy.release),
-              },
-              blob);
+          return okResponse(id, {
+            'entry_id': rec.idHex,
+            'type': typeToWire(type),
+            'release': releaseToWire(policy.release),
+            'recovery': rp != null,
+          }, blob);
         } catch (_) {
           await vault.deleteKey(rec.alias);
           rethrow;
@@ -394,23 +610,31 @@ class Keeper {
     });
   }
 
-  Future<RpsMessage> _reveal(Object? id, Map<String, dynamic> j,
-      Uint8List blob, TrustedHost host) async {
+  Future<RpsMessage> _reveal(
+    Object? id,
+    Map<String, dynamic> j,
+    Uint8List blob,
+    TrustedHost host,
+  ) async {
     final rec = _lookup(j);
     final mode = revealModeFromWire(j['mode'] ?? 'host');
     final h = _checkBlob(rec, blob);
     if (rec.type == SecretType.totp && mode == RevealMode.host) {
-      throw RpsError(ErrorCode.policy, 'TOTP seeds never leave the phone; use totp');
+      throw RpsError(
+        ErrorCode.policy,
+        'TOTP seeds never leave the phone; use totp',
+      );
     }
-    final toPhone = mode == RevealMode.phone || rec.policy.release == Release.phoneOnly;
+    final toPhone =
+        mode == RevealMode.phone || rec.policy.release == Release.phoneOnly;
     final prompt = Prompt(
-        action: toPhone ? PromptAction.showOnPhone : PromptAction.reveal,
-        label: rec.label,
-        type: rec.type,
-        hostName: host.name,
-        hostNote: _note(j));
-    return _exclusive(() async {
-      _rateCheck(rec);
+      action: toPhone ? PromptAction.showOnPhone : PromptAction.reveal,
+      label: rec.label,
+      type: rec.type,
+      hostName: host.name,
+      hostNote: _note(j),
+    );
+    return _guarded(host, rec, () async {
       final pt = await _decrypt(rec, h, blob, prompt);
       if (!toPhone) return okResponse(id, {'shown_on_phone': false}, pt);
       try {
@@ -425,25 +649,32 @@ class Keeper {
     });
   }
 
-  Future<RpsMessage> _totp(Object? id, Map<String, dynamic> j, Uint8List blob,
-      TrustedHost host) async {
+  Future<RpsMessage> _totp(
+    Object? id,
+    Map<String, dynamic> j,
+    Uint8List blob,
+    TrustedHost host,
+  ) async {
     final rec = _lookup(j);
     if (rec.type != SecretType.totp) {
       throw RpsError(ErrorCode.badRequest, 'entry is not a TOTP seed');
     }
     final h = _checkBlob(rec, blob);
     final prompt = Prompt(
-        action: PromptAction.totp,
-        label: rec.label,
-        type: rec.type,
-        hostName: host.name,
-        hostNote: _note(j));
-    return _exclusive(() async {
-      _rateCheck(rec);
+      action: PromptAction.totp,
+      label: rec.label,
+      type: rec.type,
+      hostName: host.name,
+      hostNote: _note(j),
+    );
+    return _guarded(host, rec, () async {
       final pt = await _decrypt(rec, h, blob, prompt);
       try {
         final code = await totpAt(TotpParams.parseBytes(pt), now());
-        return okResponse(id, {'code': code.code, 'valid_for': code.validForSeconds});
+        return okResponse(id, {
+          'code': code.code,
+          'valid_for': code.validForSeconds,
+        });
       } on FormatException {
         throw RpsError(ErrorCode.internal, 'stored TOTP secret unreadable');
       } finally {
@@ -453,15 +684,19 @@ class Keeper {
   }
 
   Future<RpsMessage> _delete(
-      Object? id, Map<String, dynamic> j, TrustedHost host) async {
+    Object? id,
+    Map<String, dynamic> j,
+    TrustedHost host,
+  ) async {
     final rec = _lookup(j);
     final prompt = Prompt(
-        action: PromptAction.delete,
-        label: rec.label,
-        type: rec.type,
-        hostName: host.name,
-        hostNote: _note(j));
-    return _exclusive(() async {
+      action: PromptAction.delete,
+      label: rec.label,
+      type: rec.type,
+      hostName: host.name,
+      hostNote: _note(j),
+    );
+    return _guarded(host, null, () async {
       if (!await ui.confirm(prompt)) throw VaultDenied();
       await vault.deleteKey(rec.alias);
       state.entries.remove(rec.idHex);

@@ -27,6 +27,10 @@ class KeeperController extends ChangeNotifier {
   });
 
   Keeper? _keeper;
+  AuditLog audit = AuditLog();
+  bool auditIntact = true;
+  String? recoveryFingerprintText;
+  Future<void> _auditWrite = Future.value();
   KeeperServer? _server;
   String? _dir;
   String? lanAddress;
@@ -45,12 +49,20 @@ class KeeperController extends ChangeNotifier {
 
   File get _stateFile => File('$_dir/state.json');
   File get _keyFile => File('$_dir/keeper_key.bin');
+  File get _auditFile => File('$_dir/audit.jsonl');
 
   Future<void> init() async {
     try {
       _dir = await platform.filesDir();
       final staticKey = await _loadOrCreateKey();
       final state = _loadState();
+      if (_auditFile.existsSync()) {
+        audit = AuditLog.fromJsonl(_auditFile.readAsStringSync());
+        auditIntact = await AuditLog.verify(audit.records);
+      }
+      recoveryFingerprintText = state.recoveryPub == null
+          ? null
+          : await recoveryFingerprint(state.recoveryPub!);
       _keeper = Keeper(
         name: await platform.deviceName(),
         staticKey: staticKey,
@@ -58,6 +70,7 @@ class KeeperController extends ChangeNotifier {
         ui: ui,
         state: state,
         onStateChanged: _save,
+        onAudit: _onAudit,
       );
       await start();
     } catch (e) {
@@ -69,7 +82,9 @@ class KeeperController extends ChangeNotifier {
 
   Future<NoiseKeyPair> _loadOrCreateKey() async {
     if (_keyFile.existsSync()) {
-      final priv = await platform.unwrapDeviceSecret(_keyFile.readAsBytesSync());
+      final priv = await platform.unwrapDeviceSecret(
+        _keyFile.readAsBytesSync(),
+      );
       return NoiseKeyPair.fromPrivate(priv);
     }
     final kp = await NoiseKeyPair.generate();
@@ -80,7 +95,8 @@ class KeeperController extends ChangeNotifier {
   KeeperState _loadState() {
     if (!_stateFile.existsSync()) return KeeperState();
     return KeeperState.fromJson(
-        jsonDecode(_stateFile.readAsStringSync()) as Map<String, dynamic>);
+      jsonDecode(_stateFile.readAsStringSync()) as Map<String, dynamic>,
+    );
   }
 
   void _atomicWrite(File f, List<int> bytes) {
@@ -94,13 +110,52 @@ class KeeperController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _onAudit(AuditEvent e) {
+    _auditWrite = _auditWrite
+        .then((_) async {
+          await audit.append(e);
+          _atomicWrite(_auditFile, utf8.encode(audit.toJsonl()));
+          notifyListeners();
+        })
+        .catchError((_) {});
+  }
+
+  /// Waits for pending audit writes (tests).
+  Future<void> flushAudit() => _auditWrite;
+
+  /// Generates a recovery key pair ON THE PHONE. Nothing is stored until
+  /// [enableRecovery] is called with the public key, after the user has
+  /// written the private key down.
+  Future<(HpkeKeyPair, String)> newRecoveryKey() async {
+    final k = await HpkeKeyPair.generate();
+    return (k, await encodeRecoveryKey(k.sk));
+  }
+
+  Future<void> enableRecovery(Uint8List pub) async {
+    await keeper.setRecoveryKey(pub);
+    recoveryFingerprintText = await recoveryFingerprint(pub);
+    notifyListeners();
+  }
+
+  Future<void> disableRecovery() async {
+    await keeper.setRecoveryKey(null);
+    recoveryFingerprintText = null;
+    notifyListeners();
+  }
+
+  void clearLockouts() {
+    keeper.clearLockouts();
+    notifyListeners();
+  }
+
   Future<void> start() async {
     if (_server != null) return;
     _server = await KeeperServer.bind(keeper, address: bindAddress, port: port);
     lanAddress = await _findLanAddress();
     error = null;
     await platform.startForegroundService(
-        'Listening on ${lanAddress ?? 'no network'}:${_server!.port}');
+      'Listening on ${lanAddress ?? 'no network'}:${_server!.port}',
+    );
     notifyListeners();
   }
 
@@ -117,8 +172,11 @@ class KeeperController extends ChangeNotifier {
   Future<String?> _findLanAddress() async {
     try {
       final ifs = await NetworkInterface.list(type: InternetAddressType.IPv4);
-      int score(NetworkInterface i) =>
-          i.name.startsWith('wlan') ? 0 : i.name.startsWith('eth') ? 1 : 2;
+      int score(NetworkInterface i) => i.name.startsWith('wlan')
+          ? 0
+          : i.name.startsWith('eth')
+          ? 1
+          : 2;
       ifs.sort((a, b) => score(a).compareTo(score(b)));
       for (final i in ifs) {
         for (final a in i.addresses) {
@@ -131,7 +189,9 @@ class KeeperController extends ChangeNotifier {
 
   Future<PairingOffer> startPairing() async {
     lanAddress = await _findLanAddress() ?? lanAddress;
-    final o = keeper.startPairing(address: '${lanAddress ?? '127.0.0.1'}:$boundPort');
+    final o = keeper.startPairing(
+      address: '${lanAddress ?? '127.0.0.1'}:$boundPort',
+    );
     notifyListeners();
     return o;
   }
@@ -152,10 +212,11 @@ class KeeperController extends ChangeNotifier {
   /// host's blob becomes undecryptable garbage.
   Future<bool> deleteEntry(EntryRecord e) async {
     final p = Prompt(
-        action: PromptAction.delete,
-        label: e.label,
-        type: e.type,
-        hostName: 'this phone');
+      action: PromptAction.delete,
+      label: e.label,
+      type: e.type,
+      hostName: 'this phone',
+    );
     if (!await platform.authenticate(p)) return false;
     await vault.deleteKey(e.alias);
     keeper.state.entries.remove(e.idHex);

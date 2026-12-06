@@ -26,13 +26,17 @@ class FramedConnection {
   Object? _error;
   bool _closed = false;
 
-  FramedConnection(Stream<List<int>> input, this._write,
-      {Future<void> Function()? close})
-      : _close = close ?? (() async {}) {
-    _sub = input.listen(_onData,
-        onError: (Object e) => _fail(e),
-        onDone: () => _fail(FramingException('connection closed')),
-        cancelOnError: true);
+  FramedConnection(
+    Stream<List<int>> input,
+    this._write, {
+    Future<void> Function()? close,
+  }) : _close = close ?? (() async {}) {
+    _sub = input.listen(
+      _onData,
+      onError: (Object e) => _fail(e),
+      onDone: () => _fail(FramingException('connection closed')),
+      cancelOnError: true,
+    );
   }
 
   bool get isClosed => _closed;
@@ -73,10 +77,13 @@ class FramedConnection {
     final c = Completer<Uint8List>();
     _waiters.add(c);
     if (timeout == null) return c.future;
-    return c.future.timeout(timeout, onTimeout: () {
-      _waiters.remove(c);
-      throw TimeoutException('frame read timed out', timeout);
-    });
+    return c.future.timeout(
+      timeout,
+      onTimeout: () {
+        _waiters.remove(c);
+        throw TimeoutException('frame read timed out', timeout);
+      },
+    );
   }
 
   void writeFrame(List<int> frame) {
@@ -109,8 +116,11 @@ class SecureChannel {
   final int maxMessage;
   Future<void> _sendLock = Future.value();
 
-  SecureChannel(this.conn, this.session,
-      {this.maxMessage = defaultMaxAppMessage});
+  SecureChannel(
+    this.conn,
+    this.session, {
+    this.maxMessage = defaultMaxAppMessage,
+  });
 
   Uint8List get remoteStatic => session.remoteStatic;
   Uint8List get handshakeHash => session.handshakeHash;
@@ -185,7 +195,10 @@ Future<SecureChannel> clientHandshake(
   try {
     // payload1 is replayable in IK, so it never carries a request.
     final (ini, m1) = await NoiseInitiator.start(
-        staticKey: hostKey, remoteStatic: keeperPub, psk: psk);
+      staticKey: hostKey,
+      remoteStatic: keeperPub,
+      psk: psk,
+    );
     conn.writeFrame([mode.wire, ...m1]);
     final m2 = await conn.readFrame(timeout: timeout);
     final (sess, _) = await ini.finish(m2);

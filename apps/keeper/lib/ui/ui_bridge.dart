@@ -15,21 +15,29 @@ class AppKeeperUi implements KeeperUi {
   final GlobalKey<NavigatorState> navigator;
   final KeeperPlatform platform;
   final Duration timeout;
-  AppKeeperUi(this.navigator, this.platform,
-      {this.timeout = const Duration(seconds: 60)});
+  AppKeeperUi(
+    this.navigator,
+    this.platform, {
+    this.timeout = const Duration(seconds: 60),
+  });
 
   Future<T?> _push<T>(Prompt p, Widget Function() screen) async {
     if (!await platform.bringToFront(p, timeout: timeout)) return null;
     final nav = navigator.currentState;
     if (nav == null) return null;
-    return nav.push<T>(MaterialPageRoute(builder: (_) => screen(), fullscreenDialog: true));
+    return nav.push<T>(
+      MaterialPageRoute(builder: (_) => screen(), fullscreenDialog: true),
+    );
   }
 
   /// Approval screen, then a user-presence check (biometric / device
   /// credential) so a bystander tapping "Approve" is not enough.
   @override
   Future<bool> confirm(Prompt p) async {
-    final ok = await _push<bool>(p, () => ApprovalScreen(prompt: p, timeout: timeout));
+    final ok = await _push<bool>(
+      p,
+      () => ApprovalScreen(prompt: p, timeout: timeout),
+    );
     if (ok != true) return false;
     return platform.authenticate(p);
   }

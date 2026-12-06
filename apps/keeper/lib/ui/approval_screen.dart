@@ -10,7 +10,11 @@ import 'common.dart';
 class ApprovalScreen extends StatefulWidget {
   final Prompt prompt;
   final Duration timeout;
-  const ApprovalScreen({super.key, required this.prompt, required this.timeout});
+  const ApprovalScreen({
+    super.key,
+    required this.prompt,
+    required this.timeout,
+  });
 
   @override
   State<ApprovalScreen> createState() => _ApprovalScreenState();
@@ -47,43 +51,57 @@ class _ApprovalScreenState extends State<ApprovalScreen> {
         body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Spacer(),
-              Icon(typeIcon(p.type), size: 48),
-              const SizedBox(height: 16),
-              Text(p.title, key: const Key('approval-title'), style: text.headlineSmall),
-              const SizedBox(height: 8),
-              Text('Requested by ${p.hostName}', style: text.bodyLarge),
-              if (p.hostNote != null && p.hostNote!.isNotEmpty) ...[
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Spacer(),
+                Icon(typeIcon(p.type), size: 48),
                 const SizedBox(height: 16),
-                UntrustedNote(p.hostNote!),
+                Text(
+                  p.title,
+                  key: const Key('approval-title'),
+                  style: text.headlineSmall,
+                ),
+                const SizedBox(height: 8),
+                Text('Requested by ${p.hostName}', style: text.bodyLarge),
+                if (p.hostNote != null && p.hostNote!.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  UntrustedNote(p.hostNote!),
+                ],
+                const Spacer(),
+                Text(
+                  'If you did not just ask for this on ${p.hostName}, deny it.',
+                  style: text.bodySmall,
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        key: const Key('deny'),
+                        onPressed: () => Navigator.of(context).pop(false),
+                        child: const Text('Deny'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        key: const Key('approve'),
+                        style: destructive
+                            ? FilledButton.styleFrom(
+                                backgroundColor: Theme.of(context)
+                                    .colorScheme
+                                    .error,
+                              )
+                            : null,
+                        onPressed: () => Navigator.of(context).pop(true),
+                        child: Text(destructive ? 'Delete' : 'Approve'),
+                      ),
+                    ),
+                  ],
+                ),
               ],
-              const Spacer(),
-              Text('If you did not just ask for this on ${p.hostName}, deny it.',
-                  style: text.bodySmall),
-              const SizedBox(height: 16),
-              Row(children: [
-                Expanded(
-                  child: OutlinedButton(
-                    key: const Key('deny'),
-                    onPressed: () => Navigator.of(context).pop(false),
-                    child: const Text('Deny'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton(
-                    key: const Key('approve'),
-                    style: destructive
-                        ? FilledButton.styleFrom(
-                            backgroundColor: Theme.of(context).colorScheme.error)
-                        : null,
-                    onPressed: () => Navigator.of(context).pop(true),
-                    child: Text(destructive ? 'Delete' : 'Approve'),
-                  ),
-                ),
-              ]),
-            ]),
+            ),
           ),
         ),
       ),

@@ -25,13 +25,13 @@ class Prompt {
   });
 
   String get title => switch (action) {
-        PromptAction.create => 'Save "$label"',
-        PromptAction.reveal => 'Send "$label" to $hostName',
-        PromptAction.showOnPhone => 'Show "$label" on this phone',
-        PromptAction.totp => 'Code for "$label" to $hostName',
-        PromptAction.delete => 'Delete "$label"',
-        PromptAction.pair => 'Pair with "$label"',
-      };
+    PromptAction.create => 'Save "$label"',
+    PromptAction.reveal => 'Send "$label" to $hostName',
+    PromptAction.showOnPhone => 'Show "$label" on this phone',
+    PromptAction.totp => 'Code for "$label" to $hostName',
+    PromptAction.delete => 'Delete "$label"',
+    PromptAction.pair => 'Pair with "$label"',
+  };
 
   String get subtitle {
     final b = StringBuffer('Requested by $hostName');
@@ -70,9 +70,17 @@ abstract interface class KeyVault {
 
   /// Returns `iv(12) | ciphertext | tag(16)`.
   Future<Uint8List> seal(
-      String alias, Uint8List plaintext, Uint8List aad, Prompt prompt);
+    String alias,
+    Uint8List plaintext,
+    Uint8List aad,
+    Prompt prompt,
+  );
   Future<Uint8List> open(
-      String alias, Uint8List sealed, Uint8List aad, Prompt prompt);
+    String alias,
+    Uint8List sealed,
+    Uint8List aad,
+    Prompt prompt,
+  );
 }
 
 /// In-memory vault for tests and desktop dev. NOT a security boundary:
@@ -84,7 +92,7 @@ class SoftwareVault implements KeyVault {
   final _gcm = AesGcm.with256bits();
 
   SoftwareVault({Future<bool> Function(Prompt)? approve})
-      : approve = approve ?? ((_) async => true);
+    : approve = approve ?? ((_) async => true);
 
   @override
   Future<void> createKey(String alias, AuthLevel auth) async {
@@ -110,25 +118,46 @@ class SoftwareVault implements KeyVault {
 
   @override
   Future<Uint8List> seal(
-      String alias, Uint8List plaintext, Uint8List aad, Prompt prompt) async {
+    String alias,
+    Uint8List plaintext,
+    Uint8List aad,
+    Prompt prompt,
+  ) async {
     final key = await _auth(alias, prompt);
-    final box = await _gcm.encrypt(plaintext,
-        secretKey: key, nonce: _gcm.newNonce(), aad: aad);
-    return Uint8List.fromList([...box.nonce, ...box.cipherText, ...box.mac.bytes]);
+    final box = await _gcm.encrypt(
+      plaintext,
+      secretKey: key,
+      nonce: _gcm.newNonce(),
+      aad: aad,
+    );
+    return Uint8List.fromList([
+      ...box.nonce,
+      ...box.cipherText,
+      ...box.mac.bytes,
+    ]);
   }
 
   @override
   Future<Uint8List> open(
-      String alias, Uint8List sealed, Uint8List aad, Prompt prompt) async {
+    String alias,
+    Uint8List sealed,
+    Uint8List aad,
+    Prompt prompt,
+  ) async {
     final key = await _auth(alias, prompt);
     if (sealed.length < 28) throw VaultUnwrapFailed();
     try {
-      return Uint8List.fromList(await _gcm.decrypt(
-          SecretBox(sealed.sublist(12, sealed.length - 16),
-              nonce: sealed.sublist(0, 12),
-              mac: Mac(sealed.sublist(sealed.length - 16))),
+      return Uint8List.fromList(
+        await _gcm.decrypt(
+          SecretBox(
+            sealed.sublist(12, sealed.length - 16),
+            nonce: sealed.sublist(0, 12),
+            mac: Mac(sealed.sublist(sealed.length - 16)),
+          ),
           secretKey: key,
-          aad: aad));
+          aad: aad,
+        ),
+      );
     } on SecretBoxAuthenticationError {
       throw VaultUnwrapFailed();
     }

@@ -82,6 +82,9 @@ ArgParser _parser() {
   p
       .addCommand('keeper')
       .addOption('set-addr', help: 'Update the saved keeper address');
+  p.addCommand('recover')
+    ..addOption('key-file', help: 'File holding the recovery key text')
+    ..addOption('out', help: 'Directory to write decrypted entries into');
   return p;
 }
 
@@ -102,6 +105,8 @@ Usage: rps [--addr host:port] <command> [options]
   totp <label>         Get the current code (the seed never leaves the phone) [--clip]
   rm <label>           Delete on the phone (confirm there) and locally
   keeper --set-addr A  Update the phone's address
+  recover --out DIR    Phone lost: decrypt every entry with the offline recovery key
+                         (--key-file F, or type it when asked). No phone needed.
 
 Environment: RPS_HOME (store dir), RPS_KEEPER_ADDR (address override)
 ''';
@@ -136,6 +141,12 @@ Future<int> runRps(
           stdout.writeln(
             '${r.json['name']} reachable (protocol v${r.json['version']})',
           );
+          final rec = r.json['recovery'];
+          stdout.writeln(
+            rec == null
+                ? 'Recovery key: off'
+                : 'Recovery key: on (fingerprint $rec)',
+          );
           return Exit.ok;
         });
       case 'ls':
@@ -152,6 +163,8 @@ Future<int> runRps(
         return await _rm(store, cmd, addrOverride);
       case 'keeper':
         return _keeperCmd(store, cmd);
+      case 'recover':
+        return await _recover(store, cmd);
     }
     return Exit.usage;
   } on _Usage catch (e) {
@@ -502,4 +515,67 @@ int _keeperCmd(HostStore store, ArgResults c) {
     '${kk.name} at ${kk.address} key ${hexEncode(kk.pub).substring(0, 16)}...',
   );
   return Exit.ok;
+}
+
+const _extFor = {
+  SecretType.password: 'txt',
+  SecretType.totp: 'otpauth.txt',
+  SecretType.note: 'txt',
+  SecretType.seedPhrase: 'txt',
+  SecretType.file: 'bin',
+  SecretType.bytes: 'bin',
+};
+
+Future<int> _recover(HostStore store, ArgResults c) async {
+  final outDir = c['out'] as String? ?? (throw _Usage('missing --out DIR'));
+  final String keyText;
+  if (c['key-file'] != null) {
+    keyText = File(c['key-file'] as String).readAsStringSync();
+  } else if (stdin.hasTerminal) {
+    keyText = readHidden('Recovery key: ');
+  } else {
+    keyText = await utf8.decoder.bind(stdin).join();
+  }
+  final HpkeKeyPair key;
+  try {
+    key = await HpkeKeyPair.fromPrivate(await decodeRecoveryKey(keyText));
+  } on RecoveryException catch (e) {
+    throw _Usage(e.message);
+  }
+  final dir = Directory(outDir);
+  if (dir.existsSync() && dir.listSync().isNotEmpty) {
+    throw _Usage('$outDir is not empty');
+  }
+  dir.createSync(recursive: true);
+  if (!Platform.isWindows) Process.runSync('chmod', ['700', dir.path]);
+  stderr.writeln(
+    'Recovery key fingerprint ${await recoveryFingerprint(key.pk)}',
+  );
+  var ok = 0;
+  final failed = <String>[];
+  final used = <String>{};
+  for (final e in store.index) {
+    try {
+      final pt = await recoverBlob(store.readBlob(e.id), key);
+      var base = e.label.replaceAll(RegExp(r'[^A-Za-z0-9._ -]'), '_').trim();
+      if (base.isEmpty || base.startsWith('.')) base = 'entry_$base';
+      var name = '$base.${_extFor[e.type]}';
+      if (!used.add(name)) {
+        name = '$base.${e.id.substring(0, 8)}.${_extFor[e.type]}';
+      }
+      used.add(name);
+      writeSecretFile('${dir.path}/$name', pt);
+      pt.fillRange(0, pt.length, 0);
+      ok++;
+    } catch (err) {
+      failed.add('${e.label}: ${err is RecoveryException ? err.message : err}');
+    }
+  }
+  stdout.writeln(
+    'Recovered $ok of ${store.index.length} entries into ${dir.path}.',
+  );
+  for (final f in failed) {
+    stdout.writeln('  not recovered: $f');
+  }
+  return failed.isEmpty ? Exit.ok : Exit.error;
 }

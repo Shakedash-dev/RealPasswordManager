@@ -41,12 +41,20 @@ class Clock {
 (FramedConnection, FramedConnection) pipe() {
   final h2k = StreamController<List<int>>();
   final k2h = StreamController<List<int>>();
-  final host = FramedConnection(k2h.stream, h2k.add, close: () async {
-    await h2k.close();
-  });
-  final keeper = FramedConnection(h2k.stream, k2h.add, close: () async {
-    await k2h.close();
-  });
+  final host = FramedConnection(
+    k2h.stream,
+    h2k.add,
+    close: () async {
+      await h2k.close();
+    },
+  );
+  final keeper = FramedConnection(
+    h2k.stream,
+    k2h.add,
+    close: () async {
+      await k2h.close();
+    },
+  );
   return (host, keeper);
 }
 
@@ -82,11 +90,18 @@ class Rig {
     return h;
   }
 
-  Future<(NoiseKeyPair, RpsClient)> pairNewHost([String name = 'laptop']) async {
+  Future<(NoiseKeyPair, RpsClient)> pairNewHost([
+    String name = 'laptop',
+  ]) async {
     final hk = await NoiseKeyPair.generate();
     final offer = keeper.startPairing(address: '127.0.0.1:1');
-    final (c, _) = await RpsClient.pair(connect(),
-        hostKey: hk, keeperPub: keeperKey.pub, psk: offer.psk, hostName: name);
+    final (c, _) = await RpsClient.pair(
+      connect(),
+      hostKey: hk,
+      keeperPub: keeperKey.pub,
+      psk: offer.psk,
+      hostName: name,
+    );
     return (hk, c);
   }
 

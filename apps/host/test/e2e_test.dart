@@ -302,6 +302,48 @@ void main() {
     expect(r.stderr, contains('zbarcam not found'));
   });
 
+  test(
+    'recover: offline key decrypts wrapped entries without the phone',
+    () async {
+      await pair();
+      await rps(['add', 'before', '--stdin'], stdinText: 'not-wrapped');
+      final rk = await HpkeKeyPair.generate();
+      await keeper.setRecoveryKey(rk.pk);
+      expect(out(await rps(['ping'])), contains('Recovery key: on'));
+      await rps(['add', 'Bank/Main', '--stdin'], stdinText: 'bank-pw');
+      await rps(
+        ['add', 'img', '-t', 'file', '--stdin'],
+        stdinBytes: [0, 1, 2, 255],
+      );
+      await server.close(); // phone gone
+      final keyFile = File('${tmp.path}/rk.txt')
+        ..writeAsStringSync(await encodeRecoveryKey(rk.sk));
+      final outDir =
+          '${tmp.path}/recovered-${DateTime.now().microsecondsSinceEpoch}';
+      final r = await rps([
+        'recover',
+        '--key-file',
+        keyFile.path,
+        '--out',
+        outDir,
+      ]);
+      expect(r.exitCode, 1, reason: 'one entry predates the recovery key');
+      expect(out(r), contains('Recovered 2 of 3'));
+      expect(out(r), contains('not recovered: before'));
+      expect(File('$outDir/Bank_Main.txt').readAsStringSync(), 'bank-pw');
+      expect(File('$outDir/img.bin').readAsBytesSync(), [0, 1, 2, 255]);
+      expect(_mode('$outDir/Bank_Main.txt'), '600');
+      expect(_mode(outDir), '700');
+      // Wrong key / typo.
+      final bad = await rps([
+        'recover',
+        '--out',
+        '${outDir}x',
+      ], stdinText: 'AAAA-BBBB');
+      expect(bad.exitCode, 64);
+    },
+  );
+
   test('usage errors', () async {
     expect((await rps([])).exitCode, 64);
     expect((await rps(['bogus'])).exitCode, 64);

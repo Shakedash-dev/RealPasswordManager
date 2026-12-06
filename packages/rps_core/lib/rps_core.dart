@@ -2,12 +2,15 @@
 /// No dart:io. See `package:rps_core/io.dart` for TCP glue.
 library;
 
+export 'src/audit.dart';
 export 'src/blob.dart';
 export 'src/client.dart';
 export 'src/framing.dart';
+export 'src/hpke.dart';
 export 'src/keeper.dart';
 export 'src/noise.dart';
 export 'src/protocol.dart';
+export 'src/recovery.dart';
 export 'src/registry.dart';
 export 'src/totp.dart';
 export 'src/vault.dart';

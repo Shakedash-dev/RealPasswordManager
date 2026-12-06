@@ -12,8 +12,12 @@ class TotpParams {
   final int digits;
   final int period;
   final TotpAlgorithm algorithm;
-  TotpParams(this.secret,
-      {this.digits = 6, this.period = 30, this.algorithm = TotpAlgorithm.sha1}) {
+  TotpParams(
+    this.secret, {
+    this.digits = 6,
+    this.period = 30,
+    this.algorithm = TotpAlgorithm.sha1,
+  }) {
     if (secret.isEmpty) throw const FormatException('empty TOTP secret');
     if (digits < 6 || digits > 8) throw const FormatException('bad digits');
     if (period < 1 || period > 3600) throw const FormatException('bad period');
@@ -38,10 +42,12 @@ class TotpParams {
       'SHA512' => TotpAlgorithm.sha512,
       _ => throw const FormatException('bad algorithm'),
     };
-    return TotpParams(base32Decode(secret),
-        digits: int.tryParse(q['digits'] ?? '6') ?? -1,
-        period: int.tryParse(q['period'] ?? '30') ?? -1,
-        algorithm: alg);
+    return TotpParams(
+      base32Decode(secret),
+      digits: int.tryParse(q['digits'] ?? '6') ?? -1,
+      period: int.tryParse(q['period'] ?? '30') ?? -1,
+      algorithm: alg,
+    );
   }
 
   static TotpParams parseBytes(Uint8List b) {
@@ -91,9 +97,13 @@ Future<TotpCode> totpAt(TotpParams p, DateTime t) async {
     TotpAlgorithm.sha256 => Hmac.sha256(),
     TotpAlgorithm.sha512 => Hmac.sha512(),
   };
-  final mac = (await hmac.calculateMac(msg, secretKey: SecretKey(p.secret))).bytes;
+  final mac = (await hmac.calculateMac(
+    msg,
+    secretKey: SecretKey(p.secret),
+  )).bytes;
   final off = mac.last & 0x0f;
-  final bin = ((mac[off] & 0x7f) << 24) |
+  final bin =
+      ((mac[off] & 0x7f) << 24) |
       (mac[off + 1] << 16) |
       (mac[off + 2] << 8) |
       mac[off + 3];
