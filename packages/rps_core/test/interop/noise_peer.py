@@ -2,14 +2,16 @@
 
 Line protocol on stdin/stdout, hex encoded, one item per line.
 
-  responder: reads msg1, prints msg2, prints hash, reads transport ct, prints
-             transport ct of reversed plaintext, prints decrypted payload1.
-  initiator: prints msg1, reads msg2, prints hash, prints transport ct of
-             b"ping-from-python", reads reply ct, prints decrypted reply.
+  responder: reads msg1, prints msg2, prints hash, then ROUNDS times: reads
+             transport ct, prints ct of reversed plaintext. Prints payload1.
+  initiator: prints msg1, reads msg2, prints hash, then ROUNDS times: prints
+             ct of b"ping-from-python-<i>", reads reply ct, prints decrypted
+             reply. Prints payload2.
 """
 import sys
 from noise.connection import NoiseConnection, Keypair
 
+ROUNDS = 3  # >1 so nonce encoding for n>0 is exercised
 role, psk_hex, priv_hex, remote_hex = sys.argv[1:5]
 name = b"Noise_IKpsk2_25519_ChaChaPoly_SHA256" if psk_hex != "-" else b"Noise_IK_25519_ChaChaPoly_SHA256"
 c = NoiseConnection.from_name(name)
@@ -35,8 +37,9 @@ if role == "responder":
     out(c.write_message(b"resp-payload"))
     assert c.handshake_finished
     out(c.get_handshake_hash())
-    pt = c.decrypt(inp())
-    out(c.encrypt(pt[::-1]))
+    for _ in range(ROUNDS):
+        pt = c.decrypt(inp())
+        out(c.encrypt(pt[::-1]))
     out(payload1)
 else:
     c.set_as_initiator()
@@ -46,6 +49,7 @@ else:
     payload2 = c.read_message(inp())
     assert c.handshake_finished
     out(c.get_handshake_hash())
-    out(c.encrypt(b"ping-from-python"))
-    out(c.decrypt(inp()))
+    for i in range(ROUNDS):
+        out(c.encrypt(b"ping-from-python-%d" % i))
+        out(c.decrypt(inp()))
     out(payload2)

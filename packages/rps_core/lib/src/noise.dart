@@ -230,11 +230,10 @@ class NoiseInitiator {
 
 class NoiseResponder {
   final _Sym _sym;
-  final NoiseKeyPair _s;
   final Uint8List _re;
   final Uint8List _rs;
   final Uint8List? _psk;
-  NoiseResponder._(this._sym, this._s, this._re, this._rs, this._psk);
+  NoiseResponder._(this._sym, this._re, this._rs, this._psk);
 
   /// Initiator static key, authenticated but NOT yet trusted. The caller
   /// must decide whether to accept it before calling [respond].
@@ -262,7 +261,7 @@ class NoiseResponder {
     final rs = await sym.decryptAndHash(msg1.sublist(_dh, _dh + _dh + _tag));
     await sym.mixKey(await _dhFn(staticKey, rs)); // ss
     final payload = await sym.decryptAndHash(msg1.sublist(_dh + _dh + _tag));
-    return NoiseResponder._(sym, staticKey, re, rs, psk)..payload1 = payload;
+    return NoiseResponder._(sym, re, rs, psk)..payload1 = payload;
   }
 
   /// Builds message 2 and the session.
