@@ -124,6 +124,10 @@ class Keeper {
   final KeeperLimits limits;
   final void Function(AuditEvent)? onAudit;
 
+  /// Unexpected exceptions while handling a request. The host only gets
+  /// "internal error"; the app logs the details here.
+  final void Function(Object error, StackTrace stack)? onInternalError;
+
   PairingOffer? _offer;
   final _lastPrompt = <String, DateTime>{};
   final _hostRates = <String, _HostRate>{};
@@ -141,6 +145,7 @@ class Keeper {
     this.idleTimeout = const Duration(minutes: 5),
     this.limits = const KeeperLimits(),
     this.onAudit,
+    this.onInternalError,
   }) : state = state ?? KeeperState(),
        now = now ?? DateTime.now;
 
@@ -415,8 +420,13 @@ class Keeper {
         resp = errorResponse(id, ErrorCode.denied, 'denied on phone');
       } on VaultUnwrapFailed {
         resp = errorResponse(id, ErrorCode.mismatch, 'blob does not match key');
-      } catch (e) {
-        resp = errorResponse(id, ErrorCode.internal, 'internal error');
+      } catch (e, st) {
+        onInternalError?.call(e, st);
+        resp = errorResponse(
+          id,
+          ErrorCode.internal,
+          'internal error (${e.runtimeType})',
+        );
       }
       if (op != Op.ping) {
         final ok = resp.json['ok'] == true;

@@ -37,7 +37,10 @@ class AndroidKeystoreVault implements KeyVault {
             'key invalidated by a biometric change; this entry cannot be decrypted',
           );
         default:
-          throw RpsError(ErrorCode.internal, 'keystore: ${e.code}');
+          throw RpsError(
+            ErrorCode.internal,
+            'keystore: ${e.code}${e.message == null ? '' : ' (${e.message})'}',
+          );
       }
     }
   }

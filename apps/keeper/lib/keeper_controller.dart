@@ -71,6 +71,7 @@ class KeeperController extends ChangeNotifier {
         state: state,
         onStateChanged: _save,
         onAudit: _onAudit,
+        onInternalError: (e, st) => debugPrint('RPS internal error: $e\n$st'),
       );
       await start();
     } catch (e) {

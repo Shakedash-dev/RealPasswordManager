@@ -3,6 +3,7 @@ package dev.rps.rps_keeper
 import android.content.Context
 import android.content.pm.PackageManager
 import android.security.keystore.KeyGenParameterSpec
+import android.util.Log
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
@@ -60,8 +61,14 @@ class KeystoreBridge(private val ctx: Context) : MethodChannel.MethodCallHandler
                 else -> result.notImplemented()
             }
         } catch (e: Exception) {
-            result.error("keystore_error", e.javaClass.simpleName, null)
+            fail(result, call.method, e)
         }
+    }
+
+    /** Logs the full exception to logcat (tag RpsKeystore) and reports its class and message. */
+    private fun fail(result: MethodChannel.Result, op: String, e: Exception) {
+        Log.e("RpsKeystore", "$op failed", e)
+        result.error("keystore_error", "${e.javaClass.simpleName}: ${e.message ?: ""}".take(300), null)
     }
 
     private fun createKey(alias: String, auth: String) {
@@ -106,6 +113,7 @@ class KeystoreBridge(private val ctx: Context) : MethodChannel.MethodCallHandler
                 cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 0, 12))
             }
         } catch (e: KeyPermanentlyInvalidatedException) {
+            Log.w("RpsKeystore", "key invalidated: $alias", e)
             return result.error("invalidated", null, null)
         }
 
@@ -124,11 +132,12 @@ class KeystoreBridge(private val ctx: Context) : MethodChannel.MethodCallHandler
                         } catch (e: AEADBadTagException) {
                             result.error("unwrap_failed", null, null)
                         } catch (e: Exception) {
-                            result.error("keystore_error", e.javaClass.simpleName, null)
+                            fail(result, if (encrypt) "seal" else "open", e)
                         }
                     }
 
                     override fun onAuthenticationError(code: Int, msg: CharSequence) {
+                        Log.i("RpsKeystore", "auth error $code: $msg")
                         result.error("denied", msg.toString(), null)
                     }
                     // onAuthenticationFailed: one bad finger; the prompt stays up.
