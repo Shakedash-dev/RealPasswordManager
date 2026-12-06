@@ -172,19 +172,14 @@ class KeeperController extends ChangeNotifier {
   Future<String?> _findLanAddress() async {
     try {
       final ifs = await NetworkInterface.list(type: InternetAddressType.IPv4);
-      int score(NetworkInterface i) => i.name.startsWith('wlan')
-          ? 0
-          : i.name.startsWith('eth')
-          ? 1
-          : 2;
-      ifs.sort((a, b) => score(a).compareTo(score(b)));
-      for (final i in ifs) {
-        for (final a in i.addresses) {
-          if (!a.isLoopback && !a.isLinkLocal) return a.address;
-        }
-      }
-    } catch (_) {}
-    return null;
+      return pickLanAddress([
+        for (final i in ifs)
+          for (final a in i.addresses)
+            if (!a.isLoopback && !a.isLinkLocal) (i.name, a.address),
+      ]);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<PairingOffer> startPairing() async {
@@ -226,4 +221,23 @@ class KeeperController extends ChangeNotifier {
 
   @visibleForTesting
   Uint8List get staticPub => keeper.staticKey.pub;
+}
+
+/// Picks the address a computer on the same network can reach. Wi-Fi first,
+/// then the phone's own hotspot (Samsung swlan0, ap0, ...), then USB/Ethernet
+/// tethering. Mobile data (rmnet, ccmni, ...) and VPN tunnels are never
+/// offered: a computer cannot reach them, and the QR would point nowhere.
+String? pickLanAddress(List<(String name, String address)> candidates) {
+  int? rank(String n) {
+    if (RegExp(r'^wlan\d').hasMatch(n)) return 0;
+    if (RegExp(r'^(swlan|ap|softap|wlan)').hasMatch(n)) return 1;
+    if (RegExp(r'^(eth|rndis|usb|ncm)').hasMatch(n)) return 2;
+    return null;
+  }
+
+  final ok = [
+    for (final c in candidates)
+      if (rank(c.$1) != null) c,
+  ]..sort((a, b) => rank(a.$1)!.compareTo(rank(b.$1)!));
+  return ok.isEmpty ? null : ok.first.$2;
 }

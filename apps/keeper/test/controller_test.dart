@@ -188,4 +188,33 @@ void main() {
     expect(c.keeper.state.recoveryPub, isNull);
     await c.stop();
   });
+
+  group('pickLanAddress', () {
+    test('Wi-Fi beats mobile data', () {
+      expect(
+        pickLanAddress([
+          ('rmnet_data0', '10.56.1.2'),
+          ('wlan0', '192.168.1.5'),
+        ]),
+        '192.168.1.5',
+      );
+    });
+    test('hotspot is used when Wi-Fi is off, mobile data never', () {
+      expect(
+        pickLanAddress([
+          ('rmnet_data1', '10.1.2.3'),
+          ('swlan0', '192.168.43.1'),
+        ]),
+        '192.168.43.1',
+      );
+      expect(pickLanAddress([('rmnet_data0', '10.1.2.3')]), isNull);
+      expect(
+        pickLanAddress([('ccmni0', '10.1.2.3'), ('tun0', '10.8.0.2')]),
+        isNull,
+      );
+    });
+    test('USB tethering', () {
+      expect(pickLanAddress([('rndis0', '192.168.42.129')]), '192.168.42.129');
+    });
+  });
 }
