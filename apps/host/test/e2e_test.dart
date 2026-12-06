@@ -1,0 +1,270 @@
+// End-to-end: the real compiled `rps` binary <-> an in-process keeper
+// (rps_core Keeper + SoftwareVault) over TCP on localhost.
+@Timeout(Duration(minutes: 5))
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:rps_core/io.dart';
+import 'package:rps_core/rps_core.dart';
+import 'package:test/test.dart';
+
+class _Ui implements KeeperUi {
+  bool confirmAnswer = true;
+  final confirms = <Prompt>[];
+  final shown = <String>[];
+  Uint8List? input;
+  @override
+  Future<bool> confirm(Prompt p) async {
+    confirms.add(p);
+    return confirmAnswer;
+  }
+
+  @override
+  Future<Uint8List?> inputSecret(Prompt p) async => input;
+  @override
+  Future<void> showSecret(Prompt p, Uint8List plaintext) async =>
+      shown.add(utf8.decode(plaintext));
+}
+
+late Directory tmp;
+late String rpsExe;
+
+String _mode(String path) =>
+    (Process.runSync('stat', ['-c', '%a', path]).stdout as String).trim();
+
+void main() {
+  late Keeper keeper;
+  late KeeperServer server;
+  late SoftwareVault vault;
+  late _Ui ui;
+  late String home;
+  var approve = true;
+
+  setUpAll(() async {
+    tmp = await Directory.systemTemp.createTemp('rps_e2e');
+    rpsExe = '${tmp.path}/rps';
+    final r = await Process.run(
+        Platform.resolvedExecutable, ['compile', 'exe', 'bin/rps.dart', '-o', rpsExe]);
+    if (r.exitCode != 0) fail('compile failed: ${r.stdout}\n${r.stderr}');
+  });
+  tearDownAll(() => tmp.delete(recursive: true));
+
+  setUp(() async {
+    approve = true;
+    ui = _Ui();
+    vault = SoftwareVault(approve: (_) async => approve);
+    keeper = Keeper(
+        name: 'Pixel',
+        staticKey: await NoiseKeyPair.generate(),
+        vault: vault,
+        ui: ui);
+    server = await KeeperServer.bind(keeper, address: '127.0.0.1');
+    home = (await tmp.createTemp('home')).path;
+  });
+  tearDown(() => server.close());
+
+  Future<ProcessResult> rps(List<String> args,
+      {String? stdinText, List<int>? stdinBytes, String? rpsHome}) async {
+    final p = await Process.start(rpsExe, args,
+        environment: {'RPS_HOME': rpsHome ?? home, 'PATH': '/usr/bin:/bin'});
+    if (stdinBytes != null) p.stdin.add(stdinBytes);
+    if (stdinText != null) p.stdin.write(stdinText);
+    await p.stdin.close();
+    final out = p.stdout.fold<List<int>>([], (a, b) => a..addAll(b));
+    final err = p.stderr.transform(utf8.decoder).join();
+    final code = await p.exitCode;
+    return ProcessResult(p.pid, code, await out, await err);
+  }
+
+  String out(ProcessResult r) => utf8.decode(r.stdout as List<int>);
+
+  Future<void> pair({String? rpsHome}) async {
+    final offer = keeper.startPairing(address: '127.0.0.1:${server.port}');
+    final r = await rps(['pair', '--name', 'test-laptop', '-'],
+        stdinText: offer.toQr(), rpsHome: rpsHome);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+  }
+
+  test('pair: confirms host name on phone, store permissions', () async {
+    await pair();
+    expect(ui.confirms.single.action, PromptAction.pair);
+    expect(ui.confirms.single.label, 'test-laptop');
+    expect(keeper.state.hosts.values.single.name, 'test-laptop');
+    expect(_mode(home), '700');
+    expect(_mode('$home/host.json'), '600');
+    expect(_mode('$home/keeper.json'), '600');
+    final ping = await rps(['ping']);
+    expect(out(ping), contains('Pixel reachable'));
+  });
+
+  test('add + ls + get password; host store holds no plaintext', () async {
+    await pair();
+    var r = await rps(['add', 'GitHub', '--stdin', '--url', 'github.com', '--tag', 'dev'],
+        stdinText: 'correct horse battery staple\n');
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    r = await rps(['ls']);
+    expect(out(r), contains('GitHub'));
+    expect(out(r), contains('github.com'));
+    expect(out(r), isNot(contains('horse')));
+    // Nothing on disk contains the plaintext.
+    for (final f in Directory(home).listSync(recursive: true).whereType<File>()) {
+      expect(latin1.decode(f.readAsBytesSync()), isNot(contains('horse')),
+          reason: f.path);
+      expect(_mode(f.path), '600', reason: f.path);
+    }
+    r = await rps(['get', 'github', '--stdout', '--reason', 'git push']);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(out(r), 'correct horse battery staple');
+    final p = vault.prompts.last;
+    expect(p.label, 'GitHub');
+    expect(p.hostName, 'test-laptop');
+    expect(p.hostNote, 'git push');
+    // Duplicate label refused locally.
+    r = await rps(['add', 'GitHub', '--stdin'], stdinText: 'x');
+    expect(r.exitCode, 64);
+  });
+
+  test('denied on phone: exit 3, nothing on stdout', () async {
+    await pair();
+    await rps(['add', 'A', '--stdin'], stdinText: 'pw');
+    approve = false;
+    final r = await rps(['get', 'A', '--stdout']);
+    expect(r.exitCode, 3);
+    expect(out(r), isEmpty);
+    expect(r.stderr, contains('denied'));
+  });
+
+  test('totp: code only; get refuses', () async {
+    await pair();
+    const seed = 'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8';
+    var r = await rps(['add', 'AWS', '-t', 'totp', '--stdin'], stdinText: seed);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    final before = await totpAt(TotpParams.parse(seed), DateTime.now());
+    r = await rps(['totp', 'AWS']);
+    final after = await totpAt(TotpParams.parse(seed), DateTime.now());
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect([before.code, after.code], contains(out(r).trim()));
+    expect(out(r), isNot(contains('GEZD')));
+    r = await rps(['get', 'AWS', '--stdout']);
+    expect(r.exitCode, 64);
+  });
+
+  test('seed phrase is phone-only: shown on phone, never on host stdout', () async {
+    await pair();
+    var r = await rps(['add', 'Wallet', '-t', 'seed_phrase', '--stdin'],
+        stdinText: 'abandon ability able about');
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    r = await rps(['ls']);
+    expect(out(r), contains('phone-only'));
+    r = await rps(['get', 'Wallet', '--stdout']);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(out(r), isNot(contains('abandon')));
+    expect(out(r), contains('Shown on Pixel'));
+    expect(ui.shown.single, 'abandon ability able about');
+  });
+
+  test('file roundtrip via --file / --out (0600, no clobber)', () async {
+    await pair();
+    final src = File('$home/../src.bin')
+      ..writeAsBytesSync(List.generate(200000, (i) => (i * 13) & 0xff));
+    var r = await rps(['add', 'disk.img', '-t', 'file', '--file', src.path]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    final dst = '$home/../dst.bin';
+    r = await rps(['get', 'disk.img', '--out', dst]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(File(dst).readAsBytesSync(), src.readAsBytesSync());
+    expect(_mode(dst), '600');
+    r = await rps(['get', 'disk.img', '--out', dst]);
+    expect(r.exitCode, 1);
+    expect(r.stderr, contains('exists'));
+    File(dst).deleteSync();
+    src.deleteSync();
+  });
+
+  test('show displays on phone', () async {
+    await pair();
+    await rps(['add', 'A', '--stdin'], stdinText: 'pw');
+    final r = await rps(['show', 'A']);
+    expect(r.exitCode, 0);
+    expect(out(r), isNot(contains('pw\n')));
+    expect(ui.shown.single, 'pw');
+  });
+
+  test('add --on-phone', () async {
+    await pair();
+    ui.input = Uint8List.fromList(utf8.encode('typed-on-phone'));
+    var r = await rps(['add', 'Phone', '--on-phone']);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    r = await rps(['get', 'Phone', '--stdout']);
+    expect(out(r), 'typed-on-phone');
+  });
+
+  test('rm: confirmed on phone, removed locally', () async {
+    await pair();
+    await rps(['add', 'A', '--stdin'], stdinText: 'pw');
+    final id = keeper.state.entries.keys.single;
+    var r = await rps(['rm', 'A']);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(ui.confirms.last.action, PromptAction.delete);
+    expect(keeper.state.entries, isEmpty);
+    expect(File('$home/blobs/$id.rpsblob').existsSync(), isFalse);
+    r = await rps(['ls']);
+    expect(out(r), contains('No entries'));
+  });
+
+  test('tampered blob on disk is rejected', () async {
+    await pair();
+    await rps(['add', 'A', '--stdin'], stdinText: 'pw');
+    final id = keeper.state.entries.keys.single;
+    final f = File('$home/blobs/$id.rpsblob');
+    final b = f.readAsBytesSync()..[f.lengthSync() - 1] ^= 1;
+    f.writeAsBytesSync(b);
+    final r = await rps(['get', 'A', '--stdout']);
+    expect(r.exitCode, 1);
+    expect(out(r), isEmpty);
+    expect(r.stderr, contains('tampered'));
+  });
+
+  test('not paired / keeper down / unknown host key', () async {
+    var r = await rps(['ping']);
+    expect(r.exitCode, 4);
+    await pair();
+    // Another host that only copied keeper.json (no pairing) is dropped.
+    final other = (await tmp.createTemp('other')).path;
+    File('$home/keeper.json').copySync('$other/keeper.json');
+    r = await rps(['ping'], rpsHome: other);
+    expect(r.exitCode, 5);
+    expect(r.stderr, contains('closed the connection'));
+    // Keeper down.
+    await server.close();
+    r = await rps(['ping']);
+    expect(r.exitCode, 5);
+    expect(r.stderr, contains('cannot reach'));
+  });
+
+  test('stolen host store without phone approval yields nothing', () async {
+    await pair();
+    await rps(['add', 'Bank', '--stdin'], stdinText: 'bank-pw');
+    // Attacker copies the entire host store (host key included).
+    final loot = (await tmp.createTemp('loot')).path;
+    await Process.run('cp', ['-a', '$home/.', loot]);
+    approve = false;
+    final r = await rps(['get', 'Bank', '--stdout'], rpsHome: loot);
+    expect(r.exitCode, 3);
+    expect(out(r), isEmpty);
+    // The prompt the user saw names the entry from the phone registry.
+    expect(vault.prompts.last.label, 'Bank');
+  });
+
+  test('usage errors', () async {
+    expect((await rps([])).exitCode, 64);
+    expect((await rps(['bogus'])).exitCode, 64);
+    expect((await rps(['--help'])).exitCode, 0);
+    await pair();
+    expect((await rps(['get', 'nope', '--stdout'])).exitCode, 1);
+    expect((await rps(['add', 'x', '--stdin'], stdinText: '')).exitCode, 64);
+  });
+}

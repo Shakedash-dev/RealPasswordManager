@@ -1,0 +1,499 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:args/args.dart';
+import 'package:rps_core/io.dart';
+import 'package:rps_core/rps_core.dart';
+
+import 'sinks.dart';
+import 'store.dart';
+
+/// Exit codes.
+abstract final class Exit {
+  static const ok = 0;
+  static const error = 1;
+  static const denied = 3;
+  static const notPaired = 4;
+  static const network = 5;
+  static const usage = 64;
+}
+
+class _Usage implements Exception {
+  final String message;
+  _Usage(this.message);
+}
+
+ArgParser _parser() {
+  final p = ArgParser()
+    ..addFlag('help', abbr: 'h', negatable: false)
+    ..addOption('addr', help: 'Keeper address host:port (overrides saved one)');
+  p.addCommand('pair')
+    ..addOption('name', help: 'Name the phone shows for this computer')
+    ..addFlag('help', abbr: 'h', negatable: false);
+  p.addCommand('ping');
+  p.addCommand('ls').addFlag('json', negatable: false);
+  p.addCommand('add')
+    ..addOption(
+      'type',
+      abbr: 't',
+      defaultsTo: 'password',
+      allowed: ['password', 'totp', 'note', 'seed_phrase', 'file', 'bytes'],
+    )
+    ..addOption('url')
+    ..addMultiOption('tag')
+    ..addOption('file', help: 'Read the secret from this file')
+    ..addFlag('stdin', negatable: false, help: 'Read the secret from stdin')
+    ..addFlag(
+      'on-phone',
+      negatable: false,
+      help: 'Type the secret on the phone',
+    )
+    ..addFlag(
+      'phone-only',
+      negatable: false,
+      help: 'Never release to a host; show on phone only',
+    )
+    ..addOption('reason');
+  p.addCommand('get')
+    ..addFlag('stdout', negatable: false)
+    ..addFlag('clip', negatable: false)
+    ..addFlag('type', negatable: false, help: 'Type into the focused window')
+    ..addOption('out', help: 'Write to FILE with mode 0600')
+    ..addFlag('force', negatable: false)
+    ..addOption('reason', help: 'Shown on the phone as untrusted host text');
+  p.addCommand('show').addOption('reason');
+  p.addCommand('totp')
+    ..addFlag('clip', negatable: false)
+    ..addOption('reason');
+  p
+      .addCommand('rm')
+      .addFlag(
+        'local',
+        negatable: false,
+        help: 'Also drop the local copy if the phone no longer knows it',
+      );
+  p
+      .addCommand('keeper')
+      .addOption('set-addr', help: 'Update the saved keeper address');
+  return p;
+}
+
+const _usage = '''
+rps - secrets stay encrypted on this computer; your phone decrypts one at a time.
+
+Usage: rps [--addr host:port] <command> [options]
+
+  pair <code|->        Pair with the phone (paste the code shown under the QR, or - for stdin)
+  ping                 Check the phone is reachable
+  ls [--json]          List labels (never secrets)
+  add <label>          Store a secret (prompted, --stdin, --file F or --on-phone)
+                         -t password|totp|note|seed_phrase|file|bytes  --url U --tag T --phone-only
+  get <label>          Release a secret: --stdout | --clip | --type | --out FILE  [--reason R]
+                         default: --clip on a terminal, --stdout when piped
+  show <label>         Display the secret on the phone only
+  totp <label>         Get the current code (the seed never leaves the phone) [--clip]
+  rm <label>           Delete on the phone (confirm there) and locally
+  keeper --set-addr A  Update the phone's address
+
+Environment: RPS_HOME (store dir), RPS_KEEPER_ADDR (address override)
+''';
+
+/// Entry point. Returns the process exit code.
+Future<int> runRps(
+  List<String> argv, {
+  Map<String, String>? environment,
+}) async {
+  final env = environment ?? Platform.environment;
+  final ArgResults a;
+  try {
+    a = _parser().parse(argv);
+  } on FormatException catch (e) {
+    stderr.writeln('rps: ${e.message}\n\n$_usage');
+    return Exit.usage;
+  }
+  final cmd = a.command;
+  if (a['help'] == true || cmd == null) {
+    stdout.write(_usage);
+    return cmd == null && a['help'] != true ? Exit.usage : Exit.ok;
+  }
+  final store = HostStore.fromEnv(env);
+  final addrOverride = (a['addr'] as String?) ?? env['RPS_KEEPER_ADDR'];
+  try {
+    switch (cmd.name) {
+      case 'pair':
+        return await _pair(store, cmd, addrOverride);
+      case 'ping':
+        return await _withKeeper(store, addrOverride, (c, k) async {
+          final r = await c.request(Op.ping, {});
+          stdout.writeln(
+            '${r.json['name']} reachable (protocol v${r.json['version']})',
+          );
+          return Exit.ok;
+        });
+      case 'ls':
+        return _ls(store, cmd);
+      case 'add':
+        return await _add(store, cmd, addrOverride);
+      case 'get':
+        return await _get(store, cmd, addrOverride);
+      case 'show':
+        return await _show(store, cmd, addrOverride);
+      case 'totp':
+        return await _totp(store, cmd, addrOverride);
+      case 'rm':
+        return await _rm(store, cmd, addrOverride);
+      case 'keeper':
+        return _keeperCmd(store, cmd);
+    }
+    return Exit.usage;
+  } on _Usage catch (e) {
+    stderr.writeln('rps: ${e.message}');
+    return Exit.usage;
+  } on RpsError catch (e) {
+    stderr.writeln('rps: ${_explain(e)}');
+    return e.code == ErrorCode.denied ? Exit.denied : Exit.error;
+  } on StoreException catch (e) {
+    stderr.writeln('rps: $e');
+    return Exit.error;
+  } on SinkException catch (e) {
+    stderr.writeln('rps: $e');
+    return Exit.error;
+  } on SocketException catch (e) {
+    stderr.writeln(
+      'rps: cannot reach the phone (${e.message}). Is the RPS app '
+      'running and on the same network? Use --addr if its address changed.',
+    );
+    return Exit.network;
+  } on FramingException {
+    stderr.writeln(
+      'rps: the phone closed the connection. If you removed this '
+      'computer on the phone, pair again.',
+    );
+    return Exit.network;
+  } on TimeoutException {
+    stderr.writeln('rps: timed out waiting for the phone.');
+    return Exit.network;
+  } on NoiseException {
+    stderr.writeln('rps: secure handshake failed (wrong phone key?).');
+    return Exit.network;
+  }
+}
+
+String _explain(RpsError e) => switch (e.code) {
+  ErrorCode.denied => 'denied on the phone',
+  ErrorCode.rateLimited => 'rate limited by the phone: ${e.message}',
+  ErrorCode.unknownEntry => 'the phone does not know this entry (deleted there?). `rps rm --local` drops the local copy',
+  ErrorCode.mismatch =>
+    'the stored blob does not match this entry (tampered or corrupt)',
+  ErrorCode.policy => e.message,
+  _ => '${e.code}: ${e.message}',
+};
+
+String? _arg(ArgResults c, String what) {
+  if (c.rest.isEmpty) return null;
+  if (c.rest.length > 1) {
+    throw _Usage('expected one $what, got ${c.rest.length}');
+  }
+  return c.rest.single;
+}
+
+String _need(ArgResults c, String what) =>
+    _arg(c, what) ?? (throw _Usage('missing $what'));
+
+Future<int> _withKeeper(
+  HostStore store,
+  String? addrOverride,
+  Future<int> Function(RpsClient, KeeperInfo) f,
+) async {
+  final k = store.keeper;
+  if (k == null) {
+    stderr.writeln(
+      'rps: not paired. Run `rps pair` with the code from the phone.',
+    );
+    return Exit.notPaired;
+  }
+  final (hostKey, _) = await store.hostIdentity();
+  final (h, p) = parseAddress(addrOverride ?? k.address);
+  final c = await RpsClient.connect(
+    await connectTcp(h, p),
+    hostKey: hostKey,
+    keeperPub: k.pub,
+  );
+  try {
+    return await f(c, k);
+  } finally {
+    await c.close();
+  }
+}
+
+Future<int> _pair(HostStore store, ArgResults c, String? addrOverride) async {
+  var code = _need(c, 'pairing code');
+  if (code == '-') code = await utf8.decoder.bind(stdin).join();
+  final q = PairingOffer.parseQr(code.trim());
+  final (hostKey, savedName) = await store.hostIdentity(
+    defaultName: c['name'] as String?,
+  );
+  var name = savedName;
+  if (c['name'] != null && c['name'] != savedName) {
+    name = c['name'] as String;
+    await store.setHostName(name);
+  }
+  final addr = addrOverride ?? q.addr;
+  final (h, p) = parseAddress(addr);
+  stderr.writeln('Confirm "$name" on ${q.name}...');
+  final (client, r) = await RpsClient.pair(
+    await connectTcp(h, p),
+    hostKey: hostKey,
+    keeperPub: q.pub,
+    psk: q.psk,
+    hostName: name,
+  );
+  await client.close();
+  store.keeper = KeeperInfo('${r.json['name'] ?? q.name}', q.pub, addr);
+  stdout.writeln('Paired with ${r.json['name'] ?? q.name}.');
+  return Exit.ok;
+}
+
+int _ls(HostStore store, ArgResults c) {
+  final entries = store.index
+    ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+  if (c['json'] == true) {
+    stdout.writeln(jsonEncode([for (final e in entries) e.toJson()]));
+    return Exit.ok;
+  }
+  if (entries.isEmpty) {
+    stdout.writeln('No entries. Add one with `rps add <label>`.');
+    return Exit.ok;
+  }
+  for (final e in entries) {
+    final extra = [
+      if (e.release == Release.phoneOnly) 'phone-only',
+      if (e.url != null) e.url!,
+      ...e.tags.map((t) => '#$t'),
+    ].join('  ');
+    stdout.writeln(
+      '${e.id.substring(0, 8)}  ${typeToWire(e.type).padRight(11)}  ${e.label}${extra.isEmpty ? '' : '  $extra'}',
+    );
+  }
+  return Exit.ok;
+}
+
+bool _isText(SecretType t) => t != SecretType.file && t != SecretType.bytes;
+
+Future<Uint8List?> _readSecret(ArgResults c, SecretType type) async {
+  if (c['on-phone'] == true) return null;
+  if (c['file'] != null) {
+    final f = File(c['file'] as String);
+    if (!f.existsSync()) throw _Usage('no such file: ${f.path}');
+    return f.readAsBytesSync();
+  }
+  if (c['stdin'] == true || !stdin.hasTerminal) {
+    final b = BytesBuilder(copy: false);
+    await for (final chunk in stdin) {
+      b.add(chunk);
+    }
+    var data = b.toBytes();
+    if (_isText(type)) {
+      // Drop exactly one trailing newline (from echo / heredoc).
+      if (data.isNotEmpty && data.last == 10) {
+        data = data.sublist(0, data.length - 1);
+      }
+      if (data.isNotEmpty && data.last == 13) {
+        data = data.sublist(0, data.length - 1);
+      }
+    }
+    return data;
+  }
+  if (!_isText(type)) throw _Usage('use --file for type ${typeToWire(type)}');
+  final s1 = readHidden('Secret: ');
+  if (type == SecretType.password || type == SecretType.seedPhrase) {
+    final s2 = readHidden('Again: ');
+    if (s1 != s2) throw _Usage('entries did not match');
+  }
+  return Uint8List.fromList(utf8.encode(s1));
+}
+
+Future<int> _add(HostStore store, ArgResults c, String? addrOverride) async {
+  final label = _need(c, 'label');
+  final type = typeFromWire(c['type']);
+  if (store.index.any((e) => e.label.toLowerCase() == label.toLowerCase())) {
+    throw _Usage('an entry named "$label" already exists');
+  }
+  final secret = await _readSecret(c, type);
+  if (secret != null && secret.isEmpty) throw _Usage('empty secret');
+  return _withKeeper(store, addrOverride, (client, k) async {
+    stderr.writeln(
+      secret == null
+          ? 'Type the secret on ${k.name}...'
+          : 'Approve on ${k.name}...',
+    );
+    final RpsMessage r;
+    try {
+      r = await client.request(
+        Op.create,
+        {
+          'type': typeToWire(type),
+          'label': label,
+          'input': secret == null ? 'phone' : 'host',
+          if (c['phone-only'] == true) 'release': 'phone_only',
+          'reason': ?c['reason'],
+        },
+        body: secret,
+        timeout: const Duration(minutes: 3),
+      );
+    } finally {
+      secret?.fillRange(0, secret.length, 0);
+    }
+    final id = r.json['entry_id'] as String;
+    store.addEntry(
+      IndexEntry(
+        id: id,
+        label: label,
+        type: type,
+        url: c['url'] as String?,
+        tags: (c['tag'] as List<String>),
+        created: DateTime.now(),
+        release: releaseFromWire(r.json['release']),
+      ),
+      r.body,
+    );
+    stdout.writeln('Saved "$label" (${id.substring(0, 8)}).');
+    return Exit.ok;
+  });
+}
+
+Future<int> _get(HostStore store, ArgResults c, String? addrOverride) async {
+  final e = store.resolve(_need(c, 'label'));
+  final sinks = ['stdout', 'clip', 'type'].where((s) => c[s] == true).toList();
+  if (c['out'] != null) sinks.add('out');
+  if (sinks.length > 1) {
+    throw _Usage('choose one of --stdout, --clip, --type, --out');
+  }
+  if (e.type == SecretType.totp) {
+    throw _Usage('"${e.label}" is a TOTP seed; use `rps totp`');
+  }
+  var sink = sinks.isEmpty ? null : sinks.single;
+  if (sink == null) {
+    if (!_isText(e.type)) {
+      throw _Usage('use --out FILE or --stdout for ${typeToWire(e.type)}');
+    }
+    sink = stdout.hasTerminal ? 'clip' : 'stdout';
+  }
+  if (sink == 'clip' && !clipboardAvailable()) {
+    throw SinkException('no clipboard tool found; use --stdout or --type');
+  }
+  if (e.release == Release.phoneOnly) {
+    stderr.writeln(
+      '"${e.label}" is phone-only; it will be shown on the phone.',
+    );
+  }
+  final blob = store.readBlob(e.id);
+  return _withKeeper(store, addrOverride, (client, k) async {
+    stderr.writeln('Approve on ${k.name}...');
+    final r = await client.request(Op.reveal, {
+      'entry_id': e.id,
+      'mode': 'host',
+      'reason': ?c['reason'],
+    }, body: blob);
+    if (r.json['shown_on_phone'] == true) {
+      stdout.writeln('Shown on ${k.name} (phone-only entry).');
+      return Exit.ok;
+    }
+    final pt = r.body;
+    try {
+      switch (sink) {
+        case 'stdout':
+          stdout.add(pt);
+          await stdout.flush();
+        case 'clip':
+          await copyToClipboard(pt);
+        case 'type':
+          await typeKeys(pt);
+        case 'out':
+          writeSecretFile(c['out'] as String, pt, force: c['force'] == true);
+          stderr.writeln('Wrote ${c['out']} (0600).');
+      }
+    } finally {
+      pt.fillRange(0, pt.length, 0);
+    }
+    return Exit.ok;
+  });
+}
+
+Future<int> _show(HostStore store, ArgResults c, String? addrOverride) async {
+  final e = store.resolve(_need(c, 'label'));
+  final blob = store.readBlob(e.id);
+  return _withKeeper(store, addrOverride, (client, k) async {
+    stderr.writeln('Approve on ${k.name}...');
+    await client.request(Op.reveal, {
+      'entry_id': e.id,
+      'mode': 'phone',
+      'reason': ?c['reason'],
+    }, body: blob);
+    stdout.writeln('Shown on ${k.name}.');
+    return Exit.ok;
+  });
+}
+
+Future<int> _totp(HostStore store, ArgResults c, String? addrOverride) async {
+  final e = store.resolve(_need(c, 'label'));
+  if (e.type != SecretType.totp) {
+    throw _Usage('"${e.label}" is not a TOTP entry');
+  }
+  final blob = store.readBlob(e.id);
+  return _withKeeper(store, addrOverride, (client, k) async {
+    stderr.writeln('Approve on ${k.name}...');
+    final r = await client.request(Op.totp, {
+      'entry_id': e.id,
+      'reason': ?c['reason'],
+    }, body: blob);
+    final code = r.json['code'] as String;
+    if (c['clip'] == true) {
+      stderr.writeln('Valid for ${r.json['valid_for']}s.');
+      await copyToClipboard(
+        Uint8List.fromList(utf8.encode(code)),
+        clearAfter: Duration(seconds: (r.json['valid_for'] as num).toInt()),
+      );
+    } else {
+      stdout.writeln(code);
+      stderr.writeln('Valid for ${r.json['valid_for']}s.');
+    }
+    return Exit.ok;
+  });
+}
+
+Future<int> _rm(HostStore store, ArgResults c, String? addrOverride) async {
+  final e = store.resolve(_need(c, 'label'));
+  return _withKeeper(store, addrOverride, (client, k) async {
+    stderr.writeln('Confirm deletion on ${k.name}...');
+    try {
+      await client.request(Op.delete, {'entry_id': e.id});
+    } on RpsError catch (err) {
+      if (err.code != ErrorCode.unknownEntry || c['local'] != true) rethrow;
+      stderr.writeln('Phone did not know it; removing local copy only.');
+    }
+    store.removeEntry(e.id);
+    stdout.writeln('Deleted "${e.label}".');
+    return Exit.ok;
+  });
+}
+
+int _keeperCmd(HostStore store, ArgResults c) {
+  final k = store.keeper;
+  if (k == null) {
+    stderr.writeln('rps: not paired.');
+    return Exit.notPaired;
+  }
+  final addr = c['set-addr'] as String?;
+  if (addr != null) {
+    parseAddress(addr);
+    store.keeper = KeeperInfo(k.name, k.pub, addr);
+  }
+  final kk = store.keeper!;
+  stdout.writeln(
+    '${kk.name} at ${kk.address} key ${hexEncode(kk.pub).substring(0, 16)}...',
+  );
+  return Exit.ok;
+}
