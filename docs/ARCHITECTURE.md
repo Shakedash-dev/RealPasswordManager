@@ -1,0 +1,132 @@
+# RPS - Architecture
+
+Goal: an infostealer on the **host** (laptop) must not get your vault by waiting for you to unlock it.
+Model: secrets are ciphertext on the host. Keys live on the **keeper** (phone) and each secret needs its own
+user-approved key operation. Attacker needs both devices, and gets only what you reveal while they are watching.
+
+## 1. Threat model
+
+| Attacker | Gets | Verdict |
+|---|---|---|
+| Smash-and-grab stealer on host | Ciphertext blobs + metadata index | Blocked |
+| Resident malware on host (RAT), long window | Every secret revealed during the window, plus the ability to request reveals | Reduced, not blocked |
+| Stolen phone, locked | Nothing (Keystore keys need biometric per use) | Blocked |
+| Stolen phone + host | Entries the attacker can biometric-approve | Needs your biometric |
+| LAN attacker | Can reach the keeper port, cannot finish handshake | Blocked (Noise IK, known statics only) |
+| Malicious host asks phone to reveal entry X while UI shows Y | Phone shows label from its OWN registry, not host text | Blocked |
+
+Explicit non-goals (v1): cloud backup, defending against a RAT you actively feed, host-side metadata privacy
+(labels/URLs in the index are plaintext), iOS.
+
+Known residual risks (accepted, documented):
+1. Plaintext exists on the host at the moment of use (autofill, clipboard, file write). Unavoidable for passwords.
+2. Confused deputy: a RAT can request a reveal at a moment you expect a prompt. Mitigations: label from phone registry,
+   requester name shown, per-entry rate limit, audit log, "phone-only" release policy for high-value entries.
+3. Phone loss = data loss unless the optional recovery key was set up (section 8).
+4. Keeper must be reachable: v1 uses an Android foreground service. No push (needs a cloud relay, out of scope).
+
+## 2. Components
+
+```
+packages/rps_core     pure Dart. Formats, envelope crypto, Noise, protocol, keeper logic. No I/O of its own.
+apps/host             Dart CLI `rps` + local store. Talks to keeper over TCP+Noise.
+apps/keeper           Flutter (Android first, iOS later). UI, pairing, approval, Keystore bridge.
+docs/                 this file
+```
+
+Keeper logic (registry, policies, request handling) lives in `rps_core` behind a `KeyVault` interface so it is
+testable without a phone. Android supplies `AndroidKeystoreVault` (Kotlin platform channel). Tests use `SoftwareVault`.
+
+## 3. Key hierarchy
+
+```
+Android Keystore key  K_e   one per entry, AES-256-GCM, non-exportable, StrongBox if present,
+                            setUserAuthenticationRequired, per-use (timeout 0), invalidated on new biometric enroll
+DEK                   random 256-bit per entry, wrapped by K_e (AAD = entry_id || version)
+payload               encrypted with DEK, chunked STREAM construction (XChaCha20-Poly1305), 64 KiB chunks
+```
+
+Why envelope: Keystore GCM cannot stream large files, and one biometric auth covers exactly one `K_e` operation (unwrap),
+after which the keeper decrypts chunks in memory. Same path for 20-byte passwords and 2 GB files.
+
+No master key exists. There is no operation that decrypts "everything". Bulk export is a separate explicit flow (section 8).
+
+## 4. Blob format (`.rpsblob`, stored on host)
+
+```
+magic "RPS1" | version u8 | entry_id 16B | type u8 | chunk_size u32 | wrapped_dek (len-prefixed)
+| [recovery_wrap (len-prefixed, optional)] | chunks...
+```
+- Header is authenticated: header bytes are AAD of every chunk (blocks swapping/truncating/reordering).
+- Chunk nonce = 24B: 16B random stream prefix + u64 counter; last chunk flagged (truncation detection).
+- Host cannot swap blobs between entries: `entry_id` in AAD and `K_e` differs per entry.
+
+## 5. Transport and pairing
+
+- TCP on LAN, length-prefixed frames, **Noise_IK_25519_ChaChaPoly_SHA256**. Host knows keeper static key, keeper knows
+  host static key.
+- **Pairing** (once): keeper shows QR = `{keeper_static_pub, one-time 32B psk, ip:port, name}`. Host runs
+  `rps pair`, scans/pastes it, handshakes with **IKpsk2** (psk from QR). Keeper stores host static key as trusted
+  (user confirms host name on phone). PSK is single-use and expires in 2 minutes.
+- Later sessions: plain IK. Keeper rejects unknown host statics before any application data.
+- Discovery: last known address, mDNS later.
+
+## 6. Protocol (inside Noise transport, CBOR-free: simple length-prefixed JSON v1)
+
+| Request | Phone does | Returns |
+|---|---|---|
+| `create{type,label,meta,plaintext?}` | New K_e + DEK, encrypt (plaintext from host OR typed on phone) | `blob`, `entry_id` |
+| `reveal{entry_id,blob,mode,reason}` | Prompt (label from registry) -> unwrap -> decrypt | plaintext (mode `host`) or shows on phone (`phone`) |
+| `totp{entry_id,blob}` | Prompt -> unwrap seed -> compute code | 6-8 digit code only. Seed never leaves |
+| `delete{entry_id}` | Prompt -> delete K_e | ok |
+| `ping` | none | keeper name, version |
+
+Entry policy (stored on phone, not host): `release = host | phone_only`, `auth = biometric | biometric+pin`,
+`min_interval`. `phone_only` entries (seed phrases, recovery codes) are shown on the phone screen and never sent.
+Types: `password`, `totp`, `note`, `seed_phrase`, `file`, `bytes`.
+
+## 7. Host
+
+- Store: `~/.local/share/rps/` -> `index.json` (id, label, type, tags, url, created) + `blobs/<id>.rpsblob`. Mode 0700/0600.
+- No secret ever cached. Plaintext buffers zeroed after use (best effort in Dart).
+- Sinks for host-released secrets: `--stdout`, `--clip` (auto-clear 15 s), `--type` (xdotool/ydotool), `--out FILE` (0600).
+  Browser extension via native messaging is a later milestone.
+- `rps` never has a "list all secrets" command. `rps ls` lists labels only.
+
+## 8. Recovery (optional, milestone 5)
+
+User generates a recovery keypair (X25519), keeps the private key **offline** (printed / USB). Public key goes on the phone;
+every new blob carries `recovery_wrap = HPKE(recovery_pub, DEK)`. Needs no auth to write, so no extra prompts.
+Trade-off: host blobs + recovery private key = everything. Strictly opt-in, off by default.
+
+## 9. Milestones
+
+| M | Scope | Verified by |
+|---|---|---|
+| 1 | core: envelope crypto, blob format | KATs, tamper/truncate/reorder tests |
+| 2 | core: Noise IK/IKpsk2, framing, protocol | Noise test vectors + Python interop |
+| 3 | core: keeper logic, `KeyVault`, `SoftwareVault` | policy + confused-deputy tests |
+| 4 | host CLI + store + TCP client | e2e: real host <-> in-process keeper over localhost |
+| 5 | Keeper Flutter app, Keystore bridge, pairing, foreground service | analyze, widget tests, APK build; device test needs a real phone |
+| 6 | Recovery key, audit log, rate limits | tests |
+| 7 | UI/UX pass | screenshots, design review |
+
+## 10. Future: groups and sharing (not v1, but v1 must not block it)
+
+Sketch, so v1 formats leave room:
+- Each user has a keeper identity keypair (X25519 + Ed25519 signing). Public keys exchanged in person (QR) or via a signed directory.
+- Sharing an entry = the owner's keeper unwraps the DEK (one biometric), re-wraps it to each recipient's public key (HPKE),
+  and adds a `share_wrap` to the blob header. The payload is not re-encrypted, so sharing a 2 GB file is cheap.
+- Group = named set of member public keys. Adding a member = one new wrap per shared entry. Each member still decrypts
+  on their own keeper with their own biometric, so the per-secret model holds for every user.
+- Revocation: removing a member requires DEK rotation and payload re-encryption. A removed member who kept the old
+  blob and wrap can still read the old version. This is inherent and must be documented in the UI.
+- Needs a sync channel for blobs (the cloud vault or a self-hosted relay), a signed membership log, and roles
+  (owner / editor / read-only / reveal-only).
+- v1 prep: blob header already carries a version and a list of wraps, `entry_id` is globally unique, and key
+  identities are public keys, not device names.
+
+## 11. What cannot be verified in this sandbox
+
+Real Android Keystore + biometric behaviour, StrongBox, foreground service survival under Doze. Those need a physical phone.
+Code is written against documented APIs and kept thin so the untested surface is small.
