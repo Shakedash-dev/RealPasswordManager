@@ -37,6 +37,7 @@ ArgParser _parser() {
       negatable: false,
       help: 'Scan the QR with the webcam (zbarcam)',
     )
+    ..addOption('image', help: 'Read the QR from a photo (zbarimg)')
     ..addFlag('help', abbr: 'h', negatable: false);
   p.addCommand('ping');
   p.addCommand('ls').addFlag('json', negatable: false);
@@ -95,6 +96,7 @@ rps - secrets stay encrypted on this computer; your phone decrypts one at a time
 Usage: rps [--addr host:port] <command> [options]
 
   pair --scan          Pair with the phone by scanning its QR with the webcam (needs zbarcam)
+  pair --image FILE    ...or read the QR from a photo (needs zbarimg)
   pair <code|->        ...or paste the code shown under the QR (- reads stdin)
   ping                 Check the phone is reachable
   ls [--json]          List labels (never secrets)
@@ -249,7 +251,11 @@ Future<int> _withKeeper(
 }
 
 Future<int> _pair(HostStore store, ArgResults c, String? addrOverride) async {
-  var code = c['scan'] == true ? await scanQr() : _need(c, 'pairing code');
+  var code = c['image'] != null
+      ? await scanQrImage(c['image'] as String)
+      : c['scan'] == true
+      ? await scanQr()
+      : _need(c, 'pairing code');
   if (code == '-') code = await utf8.decoder.bind(stdin).join();
   final q = PairingOffer.parseQr(code.trim());
   final (hostKey, savedName) = await store.hostIdentity(

@@ -77,11 +77,15 @@ void main() {
     String? stdinText,
     List<int>? stdinBytes,
     String? rpsHome,
+    String? extraPath,
   }) async {
     final p = await Process.start(
       rpsExe,
       args,
-      environment: {'RPS_HOME': rpsHome ?? home, 'PATH': '/usr/bin:/bin'},
+      environment: {
+        'RPS_HOME': rpsHome ?? home,
+        'PATH': [?extraPath, '/usr/bin', '/bin'].join(':'),
+      },
     );
     if (stdinBytes != null) p.stdin.add(stdinBytes);
     if (stdinText != null) p.stdin.write(stdinText);
@@ -303,6 +307,54 @@ void main() {
     final r = await rps(['pair', '--scan']);
     expect(r.exitCode, 1);
     expect(r.stderr, contains('zbarcam not found'));
+    expect(r.stderr, contains('rps pair --image'));
+  });
+
+  Future<String> fakeBin(String name, String script) async {
+    final dir = (await tmp.createTemp('bin')).path;
+    final f = File('$dir/$name')..writeAsStringSync('#!/bin/sh\n$script\n');
+    await Process.run('chmod', ['+x', f.path]);
+    return dir;
+  }
+
+  test('pair --scan: zbarcam segfault gives a clear fallback', () async {
+    final bin = await fakeBin(
+      'zbarcam',
+      'echo "WARNING: something about v4l" >&2; kill -SEGV \$\$',
+    );
+    final r = await rps(['pair', '--scan'], extraPath: bin);
+    expect(r.exitCode, 1);
+    expect(r.stderr, contains('zbarcam crashed (signal 11)'));
+    expect(r.stderr, contains('v4l'));
+    expect(r.stderr, contains('rps pair --image'));
+  });
+
+  test('pair --image reads the QR with zbarimg and pairs', () async {
+    final offer = keeper.startPairing(address: '127.0.0.1:${server.port}');
+    final qr = File('${(await tmp.createTemp('q')).path}/qr.txt')
+      ..writeAsStringSync(offer.toQr());
+    // Fake zbarimg prints the QR text whatever the image holds.
+    final bin = await fakeBin('zbarimg', 'cat "${qr.path}"');
+    final photo = File('${(await tmp.createTemp('p')).path}/photo.jpg')
+      ..writeAsStringSync('x');
+    final r = await rps([
+      'pair',
+      '--name',
+      'cam-laptop',
+      '--image',
+      photo.path,
+    ], extraPath: bin);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(ui.confirms.single.label, 'cam-laptop');
+  });
+
+  test('pair --image with no QR in the photo', () async {
+    final bin = await fakeBin('zbarimg', 'exit 4');
+    final photo = File('${(await tmp.createTemp('p')).path}/photo.jpg')
+      ..writeAsStringSync('x');
+    final r = await rps(['pair', '--image', photo.path], extraPath: bin);
+    expect(r.exitCode, 1);
+    expect(r.stderr, contains('no QR code found'));
   });
 
   test(
