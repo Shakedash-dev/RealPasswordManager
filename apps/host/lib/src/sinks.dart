@@ -171,3 +171,29 @@ String readHidden(String prompt) {
     stderr.writeln();
   }
 }
+
+/// Reads one QR code from the webcam with zbarcam (zbar-tools).
+Future<String> scanQr({Duration timeout = const Duration(minutes: 2)}) async {
+  if (!_has('zbarcam')) {
+    throw SinkException(
+      'zbarcam not found (install zbar-tools), or paste the code: rps pair -',
+    );
+  }
+  stderr.writeln('Hold the phone\'s QR code up to the camera...');
+  final p = await Process.start('zbarcam', [
+    '--raw',
+    '--oneshot',
+    '--nodisplay',
+  ]);
+  unawaited(p.stderr.drain<void>());
+  final out = p.stdout.transform(utf8.decoder).join();
+  final code = await p.exitCode.timeout(
+    timeout,
+    onTimeout: () {
+      p.kill();
+      throw SinkException('no QR code seen within ${timeout.inSeconds}s');
+    },
+  );
+  if (code != 0) throw SinkException('zbarcam exited with $code');
+  return (await out).trim();
+}

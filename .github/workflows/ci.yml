@@ -20,3 +20,14 @@ jobs:
       - name: host
         working-directory: apps/host
         run: dart pub get && dart analyze --fatal-infos && dart test
+  keeper:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+      - name: keeper analyze + test
+        working-directory: apps/keeper
+        run: flutter pub get && flutter analyze && flutter test

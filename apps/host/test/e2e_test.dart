@@ -46,8 +46,13 @@ void main() {
   setUpAll(() async {
     tmp = await Directory.systemTemp.createTemp('rps_e2e');
     rpsExe = '${tmp.path}/rps';
-    final r = await Process.run(
-        Platform.resolvedExecutable, ['compile', 'exe', 'bin/rps.dart', '-o', rpsExe]);
+    final r = await Process.run(Platform.resolvedExecutable, [
+      'compile',
+      'exe',
+      'bin/rps.dart',
+      '-o',
+      rpsExe,
+    ]);
     if (r.exitCode != 0) fail('compile failed: ${r.stdout}\n${r.stderr}');
   });
   tearDownAll(() => tmp.delete(recursive: true));
@@ -57,19 +62,27 @@ void main() {
     ui = _Ui();
     vault = SoftwareVault(approve: (_) async => approve);
     keeper = Keeper(
-        name: 'Pixel',
-        staticKey: await NoiseKeyPair.generate(),
-        vault: vault,
-        ui: ui);
+      name: 'Pixel',
+      staticKey: await NoiseKeyPair.generate(),
+      vault: vault,
+      ui: ui,
+    );
     server = await KeeperServer.bind(keeper, address: '127.0.0.1');
     home = (await tmp.createTemp('home')).path;
   });
   tearDown(() => server.close());
 
-  Future<ProcessResult> rps(List<String> args,
-      {String? stdinText, List<int>? stdinBytes, String? rpsHome}) async {
-    final p = await Process.start(rpsExe, args,
-        environment: {'RPS_HOME': rpsHome ?? home, 'PATH': '/usr/bin:/bin'});
+  Future<ProcessResult> rps(
+    List<String> args, {
+    String? stdinText,
+    List<int>? stdinBytes,
+    String? rpsHome,
+  }) async {
+    final p = await Process.start(
+      rpsExe,
+      args,
+      environment: {'RPS_HOME': rpsHome ?? home, 'PATH': '/usr/bin:/bin'},
+    );
     if (stdinBytes != null) p.stdin.add(stdinBytes);
     if (stdinText != null) p.stdin.write(stdinText);
     await p.stdin.close();
@@ -83,8 +96,11 @@ void main() {
 
   Future<void> pair({String? rpsHome}) async {
     final offer = keeper.startPairing(address: '127.0.0.1:${server.port}');
-    final r = await rps(['pair', '--name', 'test-laptop', '-'],
-        stdinText: offer.toQr(), rpsHome: rpsHome);
+    final r = await rps(
+      ['pair', '--name', 'test-laptop', '-'],
+      stdinText: offer.toQr(),
+      rpsHome: rpsHome,
+    );
     expect(r.exitCode, 0, reason: '${r.stderr}');
   }
 
@@ -102,17 +118,29 @@ void main() {
 
   test('add + ls + get password; host store holds no plaintext', () async {
     await pair();
-    var r = await rps(['add', 'GitHub', '--stdin', '--url', 'github.com', '--tag', 'dev'],
-        stdinText: 'correct horse battery staple\n');
+    var r = await rps([
+      'add',
+      'GitHub',
+      '--stdin',
+      '--url',
+      'github.com',
+      '--tag',
+      'dev',
+    ], stdinText: 'correct horse battery staple\n');
     expect(r.exitCode, 0, reason: '${r.stderr}');
     r = await rps(['ls']);
     expect(out(r), contains('GitHub'));
     expect(out(r), contains('github.com'));
     expect(out(r), isNot(contains('horse')));
     // Nothing on disk contains the plaintext.
-    for (final f in Directory(home).listSync(recursive: true).whereType<File>()) {
-      expect(latin1.decode(f.readAsBytesSync()), isNot(contains('horse')),
-          reason: f.path);
+    for (final f in Directory(
+      home,
+    ).listSync(recursive: true).whereType<File>()) {
+      expect(
+        latin1.decode(f.readAsBytesSync()),
+        isNot(contains('horse')),
+        reason: f.path,
+      );
       expect(_mode(f.path), '600', reason: f.path);
     }
     r = await rps(['get', 'github', '--stdout', '--reason', 'git push']);
@@ -139,7 +167,8 @@ void main() {
 
   test('totp: code only; get refuses', () async {
     await pair();
-    const seed = 'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8';
+    const seed =
+        'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8';
     var r = await rps(['add', 'AWS', '-t', 'totp', '--stdin'], stdinText: seed);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     final before = await totpAt(TotpParams.parse(seed), DateTime.now());
@@ -152,19 +181,27 @@ void main() {
     expect(r.exitCode, 64);
   });
 
-  test('seed phrase is phone-only: shown on phone, never on host stdout', () async {
-    await pair();
-    var r = await rps(['add', 'Wallet', '-t', 'seed_phrase', '--stdin'],
-        stdinText: 'abandon ability able about');
-    expect(r.exitCode, 0, reason: '${r.stderr}');
-    r = await rps(['ls']);
-    expect(out(r), contains('phone-only'));
-    r = await rps(['get', 'Wallet', '--stdout']);
-    expect(r.exitCode, 0, reason: '${r.stderr}');
-    expect(out(r), isNot(contains('abandon')));
-    expect(out(r), contains('Shown on Pixel'));
-    expect(ui.shown.single, 'abandon ability able about');
-  });
+  test(
+    'seed phrase is phone-only: shown on phone, never on host stdout',
+    () async {
+      await pair();
+      var r = await rps([
+        'add',
+        'Wallet',
+        '-t',
+        'seed_phrase',
+        '--stdin',
+      ], stdinText: 'abandon ability able about');
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      r = await rps(['ls']);
+      expect(out(r), contains('phone-only'));
+      r = await rps(['get', 'Wallet', '--stdout']);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(out(r), isNot(contains('abandon')));
+      expect(out(r), contains('Shown on Pixel'));
+      expect(ui.shown.single, 'abandon ability able about');
+    },
+  );
 
   test('file roundtrip via --file / --out (0600, no clobber)', () async {
     await pair();
@@ -257,6 +294,12 @@ void main() {
     expect(out(r), isEmpty);
     // The prompt the user saw names the entry from the phone registry.
     expect(vault.prompts.last.label, 'Bank');
+  });
+
+  test('pair --scan without zbarcam explains the fallback', () async {
+    final r = await rps(['pair', '--scan']);
+    expect(r.exitCode, 1);
+    expect(r.stderr, contains('zbarcam not found'));
   });
 
   test('usage errors', () async {

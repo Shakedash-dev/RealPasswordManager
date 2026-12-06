@@ -31,6 +31,11 @@ ArgParser _parser() {
     ..addOption('addr', help: 'Keeper address host:port (overrides saved one)');
   p.addCommand('pair')
     ..addOption('name', help: 'Name the phone shows for this computer')
+    ..addFlag(
+      'scan',
+      negatable: false,
+      help: 'Scan the QR with the webcam (zbarcam)',
+    )
     ..addFlag('help', abbr: 'h', negatable: false);
   p.addCommand('ping');
   p.addCommand('ls').addFlag('json', negatable: false);
@@ -85,7 +90,8 @@ rps - secrets stay encrypted on this computer; your phone decrypts one at a time
 
 Usage: rps [--addr host:port] <command> [options]
 
-  pair <code|->        Pair with the phone (paste the code shown under the QR, or - for stdin)
+  pair --scan          Pair with the phone by scanning its QR with the webcam (needs zbarcam)
+  pair <code|->        ...or paste the code shown under the QR (- reads stdin)
   ping                 Check the phone is reachable
   ls [--json]          List labels (never secrets)
   add <label>          Store a secret (prompted, --stdin, --file F or --on-phone)
@@ -229,7 +235,7 @@ Future<int> _withKeeper(
 }
 
 Future<int> _pair(HostStore store, ArgResults c, String? addrOverride) async {
-  var code = _need(c, 'pairing code');
+  var code = c['scan'] == true ? await scanQr() : _need(c, 'pairing code');
   if (code == '-') code = await utf8.decoder.bind(stdin).join();
   final q = PairingOffer.parseQr(code.trim());
   final (hostKey, savedName) = await store.hostIdentity(
