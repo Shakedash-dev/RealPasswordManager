@@ -340,8 +340,13 @@ class Keeper {
     if (_offer != offer) return null;
     _offer = null;
     final ok = await _exclusive(
-      () => ui.confirm(
-        Prompt(action: PromptAction.pair, label: hostName, hostName: hostName),
+      () async => ui.confirm(
+        Prompt(
+          action: PromptAction.pair,
+          label: hostName,
+          hostName: hostName,
+          matchCode: await requestMatchCode(ch.handshakeHash, id),
+        ),
       ),
     );
     if (!ok) {
@@ -382,7 +387,11 @@ class Keeper {
               : null);
       RpsMessage resp;
       try {
-        resp = await handle(req, host);
+        resp = await handle(
+          req,
+          host,
+          matchCode: await requestMatchCode(ch.handshakeHash, id),
+        );
       } on RpsError catch (e) {
         resp = errorResponse(id, e.code, e.message);
       } on VaultDenied {
@@ -420,8 +429,15 @@ class Keeper {
 
   /// Handles one decoded request from an authenticated, trusted [host].
   /// Public for tests; normally reached via [serve].
-  Future<RpsMessage> handle(RpsMessage req, TrustedHost host) async {
+  Future<RpsMessage> handle(
+    RpsMessage req,
+    TrustedHost host, {
+    String? matchCode,
+  }) async {
     final j = req.json;
+    // Never trust a host-sent value for this internal field.
+    j.remove('_match');
+    if (matchCode != null) j['_match'] = matchCode;
     final id = j['id'];
     switch (j['op']) {
       case Op.ping:
@@ -548,6 +564,7 @@ class Keeper {
       type: type,
       hostName: host.name,
       hostNote: _note(j),
+      matchCode: j['_match'] as String?,
     );
 
     return _guarded(host, null, () async {
@@ -633,6 +650,7 @@ class Keeper {
       type: rec.type,
       hostName: host.name,
       hostNote: _note(j),
+      matchCode: j['_match'] as String?,
     );
     return _guarded(host, rec, () async {
       final pt = await _decrypt(rec, h, blob, prompt);
@@ -666,6 +684,7 @@ class Keeper {
       type: rec.type,
       hostName: host.name,
       hostNote: _note(j),
+      matchCode: j['_match'] as String?,
     );
     return _guarded(host, rec, () async {
       final pt = await _decrypt(rec, h, blob, prompt);
@@ -695,6 +714,7 @@ class Keeper {
       type: rec.type,
       hostName: host.name,
       hostNote: _note(j),
+      matchCode: j['_match'] as String?,
     );
     return _guarded(host, null, () async {
       if (!await ui.confirm(prompt)) throw VaultDenied();

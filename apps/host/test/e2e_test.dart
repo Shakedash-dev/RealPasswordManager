@@ -147,6 +147,9 @@ void main() {
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(out(r), 'correct horse battery staple');
     final p = vault.prompts.last;
+    // Number matching: terminal shows the same code as the phone prompt.
+    expect(p.matchCode, matches(RegExp(r'^\d\d$')));
+    expect(r.stderr, contains('code ${p.matchCode}'));
     expect(p.label, 'GitHub');
     expect(p.hostName, 'test-laptop');
     expect(p.hostNote, 'git push');

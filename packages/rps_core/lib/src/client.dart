@@ -33,6 +33,7 @@ class RpsClient {
     required Uint8List psk,
     required String hostName,
     Duration timeout = const Duration(minutes: 2),
+    void Function(String code)? onMatchCode,
   }) async {
     final c = RpsClient(
       await clientHandshake(
@@ -43,9 +44,12 @@ class RpsClient {
       ),
     );
     try {
-      final r = await c.request(Op.pairHello, {
-        'name': hostName,
-      }, timeout: timeout);
+      final r = await c.request(
+        Op.pairHello,
+        {'name': hostName},
+        timeout: timeout,
+        onMatchCode: onMatchCode,
+      );
       return (c, r);
     } catch (_) {
       await c.close();
@@ -60,9 +64,13 @@ class RpsClient {
     Map<String, dynamic> args, {
     Uint8List? body,
     Duration timeout = const Duration(minutes: 2),
+    void Function(String code)? onMatchCode,
   }) {
     final f = _lock.then((_) async {
       final id = ++_id;
+      if (onMatchCode != null) {
+        onMatchCode(await requestMatchCode(channel.handshakeHash, id));
+      }
       await channel.send(
         RpsMessage({'op': op, 'id': id, ...args}, body).encode(),
       );

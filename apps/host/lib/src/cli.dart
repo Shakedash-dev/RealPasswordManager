@@ -8,6 +8,7 @@ import 'package:rps_core/io.dart';
 import 'package:rps_core/rps_core.dart';
 
 import 'sinks.dart';
+import 'style.dart';
 import 'store.dart';
 
 /// Exit codes.
@@ -171,7 +172,7 @@ Future<int> runRps(
     stderr.writeln('rps: ${e.message}');
     return Exit.usage;
   } on RpsError catch (e) {
-    stderr.writeln('rps: ${_explain(e)}');
+    stderr.writeln(red('rps: ${_explain(e)}'));
     return e.code == ErrorCode.denied ? Exit.denied : Exit.error;
   } on StoreException catch (e) {
     stderr.writeln('rps: $e');
@@ -261,13 +262,13 @@ Future<int> _pair(HostStore store, ArgResults c, String? addrOverride) async {
   }
   final addr = addrOverride ?? q.addr;
   final (h, p) = parseAddress(addr);
-  stderr.writeln('Confirm "$name" on ${q.name}...');
   final (client, r) = await RpsClient.pair(
     await connectTcp(h, p),
     hostKey: hostKey,
     keeperPub: q.pub,
     psk: q.psk,
     hostName: name,
+    onMatchCode: (code) => waitingFor('Confirm "$name" on ${q.name}', code),
   );
   await client.close();
   store.keeper = KeeperInfo('${r.json['name'] ?? q.name}', q.pub, addr);
@@ -343,11 +344,6 @@ Future<int> _add(HostStore store, ArgResults c, String? addrOverride) async {
   final secret = await _readSecret(c, type);
   if (secret != null && secret.isEmpty) throw _Usage('empty secret');
   return _withKeeper(store, addrOverride, (client, k) async {
-    stderr.writeln(
-      secret == null
-          ? 'Type the secret on ${k.name}...'
-          : 'Approve on ${k.name}...',
-    );
     final RpsMessage r;
     try {
       r = await client.request(
@@ -361,6 +357,12 @@ Future<int> _add(HostStore store, ArgResults c, String? addrOverride) async {
         },
         body: secret,
         timeout: const Duration(minutes: 3),
+        onMatchCode: (code) => waitingFor(
+          secret == null
+              ? 'Type the secret on ${k.name}'
+              : 'Approve on ${k.name}',
+          code,
+        ),
       );
     } finally {
       secret?.fillRange(0, secret.length, 0);
@@ -410,12 +412,13 @@ Future<int> _get(HostStore store, ArgResults c, String? addrOverride) async {
   }
   final blob = store.readBlob(e.id);
   return _withKeeper(store, addrOverride, (client, k) async {
-    stderr.writeln('Approve on ${k.name}...');
-    final r = await client.request(Op.reveal, {
-      'entry_id': e.id,
-      'mode': 'host',
-      'reason': ?c['reason'],
-    }, body: blob);
+    final r = await client.request(
+      Op.reveal,
+      {'entry_id': e.id, 'mode': 'host', 'reason': ?c['reason']},
+      body: blob,
+      onMatchCode: (code) =>
+          waitingFor('Approve "${e.label}" on ${k.name}', code),
+    );
     if (r.json['shown_on_phone'] == true) {
       stdout.writeln('Shown on ${k.name} (phone-only entry).');
       return Exit.ok;
@@ -445,12 +448,13 @@ Future<int> _show(HostStore store, ArgResults c, String? addrOverride) async {
   final e = store.resolve(_need(c, 'label'));
   final blob = store.readBlob(e.id);
   return _withKeeper(store, addrOverride, (client, k) async {
-    stderr.writeln('Approve on ${k.name}...');
-    await client.request(Op.reveal, {
-      'entry_id': e.id,
-      'mode': 'phone',
-      'reason': ?c['reason'],
-    }, body: blob);
+    await client.request(
+      Op.reveal,
+      {'entry_id': e.id, 'mode': 'phone', 'reason': ?c['reason']},
+      body: blob,
+      onMatchCode: (code) =>
+          waitingFor('Approve "${e.label}" on ${k.name}', code),
+    );
     stdout.writeln('Shown on ${k.name}.');
     return Exit.ok;
   });
@@ -463,11 +467,13 @@ Future<int> _totp(HostStore store, ArgResults c, String? addrOverride) async {
   }
   final blob = store.readBlob(e.id);
   return _withKeeper(store, addrOverride, (client, k) async {
-    stderr.writeln('Approve on ${k.name}...');
-    final r = await client.request(Op.totp, {
-      'entry_id': e.id,
-      'reason': ?c['reason'],
-    }, body: blob);
+    final r = await client.request(
+      Op.totp,
+      {'entry_id': e.id, 'reason': ?c['reason']},
+      body: blob,
+      onMatchCode: (code) =>
+          waitingFor('Approve "${e.label}" on ${k.name}', code),
+    );
     final code = r.json['code'] as String;
     if (c['clip'] == true) {
       stderr.writeln('Valid for ${r.json['valid_for']}s.');
@@ -486,9 +492,13 @@ Future<int> _totp(HostStore store, ArgResults c, String? addrOverride) async {
 Future<int> _rm(HostStore store, ArgResults c, String? addrOverride) async {
   final e = store.resolve(_need(c, 'label'));
   return _withKeeper(store, addrOverride, (client, k) async {
-    stderr.writeln('Confirm deletion on ${k.name}...');
     try {
-      await client.request(Op.delete, {'entry_id': e.id});
+      await client.request(
+        Op.delete,
+        {'entry_id': e.id},
+        onMatchCode: (code) =>
+            waitingFor('Confirm deleting "${e.label}" on ${k.name}', code),
+      );
     } on RpsError catch (err) {
       if (err.code != ErrorCode.unknownEntry || c['local'] != true) rethrow;
       stderr.writeln('Phone did not know it; removing local copy only.');
