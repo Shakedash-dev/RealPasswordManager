@@ -193,6 +193,63 @@ void main() {
     await t.runAsync(() => c.stop());
   });
 
+  testWidgets(
+    'pairing closes only the pair screen, home stays (black-screen bug)',
+    (t) async {
+      late KeeperController c;
+      final dir = Directory.systemTemp.createTempSync('pairpop');
+      await t.runAsync(() async {
+        c = KeeperController(
+          platform: FakePlatform(dir.path),
+          vault: SoftwareVault(),
+          ui: _Ui(),
+          port: 0,
+          bindAddress: '127.0.0.1',
+        );
+        await c.init();
+      });
+      final nav = GlobalKey<NavigatorState>();
+      await t.pumpWidget(
+        MaterialApp(
+          navigatorKey: nav,
+          home: const Scaffold(body: Text('home')),
+        ),
+      );
+      nav.currentState!.push(
+        MaterialPageRoute<void>(builder: (_) => PairScreen(controller: c)),
+      );
+      await t.pump();
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await t.pump();
+      final offer = c.keeper.activeOffer!;
+      await t.runAsync(() async {
+        final (cl, _) = await RpsClient.pair(
+          await _tcp(c.boundPort),
+          hostKey: await NoiseKeyPair.generate(),
+          keeperPub: offer.keeperPub,
+          psk: offer.psk,
+          hostName: 'laptop',
+        );
+        // More controller updates right after pairing (state save, audit).
+        await cl.request(Op.create, {
+          'type': 'password',
+          'label': 'x',
+        }, body: Uint8List.fromList([1]));
+        await cl.close();
+        await c.flushAudit();
+      });
+      for (var i = 0; i < 10; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('home'), findsOneWidget);
+      expect(find.byType(PairScreen), findsNothing);
+      expect(nav.currentState!.canPop(), isFalse);
+      await t.runAsync(() => c.stop());
+    },
+  );
+
   testWidgets('pair screen: typed fallback shows address and code', (t) async {
     late KeeperController c;
     final dir = Directory.systemTemp.createTempSync('pairm');

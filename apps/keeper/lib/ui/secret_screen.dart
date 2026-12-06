@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rps_core/rps_core.dart';
 
 import 'theme.dart';
+import 'nav.dart';
 
 /// Displays a phone-only secret on a night surface. FLAG_SECURE is set by
 /// the caller. Plain Text (no selection/copy/PROCESS_TEXT). Hides itself.
@@ -34,7 +35,7 @@ class _SecretScreenState extends State<SecretScreen> {
       setState(() => _left--);
       if (_left <= 0) {
         t.cancel();
-        Navigator.of(context).pop();
+        popSelf(context);
       }
     });
   }
@@ -167,7 +168,7 @@ class _SecretScreenState extends State<SecretScreen> {
                 const SizedBox(height: 12),
                 FilledButton(
                   key: const Key('done'),
-                  onPressed: () => Navigator.of(context).pop(),
+                  onPressed: () => popSelf(context),
                   child: const Text('Hide now'),
                 ),
               ],

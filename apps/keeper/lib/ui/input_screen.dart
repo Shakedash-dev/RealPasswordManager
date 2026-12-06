@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:rps_core/rps_core.dart';
 
+import 'nav.dart';
+
 /// Secret typed on the phone (never touches the host).
 class InputSecretScreen extends StatefulWidget {
   final Prompt prompt;
@@ -31,7 +33,7 @@ class _InputSecretScreenState extends State<InputSecretScreen> {
         title: Text(p.title),
         leading: IconButton(
           icon: const Icon(Icons.close),
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => popSelf(context),
         ),
       ),
       body: SafeArea(
@@ -73,7 +75,7 @@ class _InputSecretScreenState extends State<InputSecretScreen> {
                   key: const Key('save'),
                   onPressed: () {
                     if (_c.text.isEmpty) return;
-                    Navigator.of(context).pop(_c.text);
+                    popSelf(context, _c.text);
                   },
                   child: const Text('Save'),
                 ),

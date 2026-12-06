@@ -6,6 +6,7 @@ import 'package:rps_core/rps_core.dart';
 
 import '../keeper_controller.dart';
 import 'theme.dart';
+import 'nav.dart';
 
 /// Shows the one-time pairing code. Closes when a new host appears or the
 /// offer expires.
@@ -43,7 +44,8 @@ class _PairScreenState extends State<PairScreen> {
 
   void _onChange() {
     if (widget.controller.hosts.length > _hostsAtStart && mounted) {
-      Navigator.of(context).pop(true);
+      widget.controller.removeListener(_onChange);
+      popSelf(context, true);
     }
   }
 

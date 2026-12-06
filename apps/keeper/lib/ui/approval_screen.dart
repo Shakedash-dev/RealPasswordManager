@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rps_core/rps_core.dart';
 
 import 'common.dart';
+import 'nav.dart';
 import 'theme.dart';
 
 String verbFor(PromptAction a) => switch (a) {
@@ -133,9 +134,14 @@ class _ApprovalScreenState extends State<ApprovalScreen> {
       setState(() => _left--);
       if (_left <= 0) {
         t.cancel();
-        Navigator.of(context).pop(false);
+        popSelf(context, false);
       }
     });
+  }
+
+  void _close(bool result) {
+    _t?.cancel();
+    popSelf(context, result);
   }
 
   @override
@@ -152,7 +158,7 @@ class _ApprovalScreenState extends State<ApprovalScreen> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) Navigator.of(context).pop(false);
+        if (!didPop) popSelf(context, false);
       },
       child: Scaffold(
         body: RequestView(
@@ -170,7 +176,7 @@ class _ApprovalScreenState extends State<ApprovalScreen> {
                       Expanded(
                         child: OutlinedButton(
                           key: const Key('deny'),
-                          onPressed: () => Navigator.of(context).pop(false),
+                          onPressed: () => _close(false),
                           child: const Text('Deny'),
                         ),
                       ),
@@ -181,7 +187,7 @@ class _ApprovalScreenState extends State<ApprovalScreen> {
                           style: destructive
                               ? FilledButton.styleFrom(backgroundColor: Rps.red)
                               : null,
-                          onPressed: () => Navigator.of(context).pop(true),
+                          onPressed: () => _close(true),
                           child: Text(destructive ? 'Delete' : 'Approve'),
                         ),
                       ),

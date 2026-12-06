@@ -224,4 +224,24 @@ void main() {
     await t.pumpAndSettle();
     expect(result, isTrue);
   });
+
+  testWidgets('double tap on Approve closes only the prompt', (t) async {
+    final nav = GlobalKey<NavigatorState>();
+    await t.pumpWidget(_app(nav));
+    final f = nav.currentState!.push<bool>(
+      MaterialPageRoute(
+        builder: (_) =>
+            const ApprovalScreen(prompt: _p, timeout: Duration(seconds: 60)),
+        fullscreenDialog: true,
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('approve')));
+    await t.pump(const Duration(milliseconds: 16));
+    await t.tap(find.byKey(const Key('approve')), warnIfMissed: false);
+    await t.pumpAndSettle();
+    expect(await f, isTrue);
+    expect(find.text('home'), findsOneWidget);
+    expect(nav.currentState!.canPop(), isFalse);
+  });
 }

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../keeper_controller.dart';
+import 'nav.dart';
 
 /// Optional recovery key (off by default). The key pair is generated here,
 /// the private half is shown once, and only the public half is kept.
@@ -130,11 +131,11 @@ class _RecoveryKeyShowState extends State<RecoveryKeyShow> {
           const SizedBox(height: 16),
           FilledButton(
             key: const Key('recovery-save'),
-            onPressed: matches ? () => Navigator.of(context).pop(true) : null,
+            onPressed: matches ? () => popSelf(context, true) : null,
             child: const Text('I wrote it down - turn on'),
           ),
           TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
+            onPressed: () => popSelf(context, false),
             child: const Text('Cancel'),
           ),
         ],
