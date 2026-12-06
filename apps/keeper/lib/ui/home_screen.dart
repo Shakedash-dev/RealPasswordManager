@@ -4,10 +4,12 @@ import 'package:rps_core/rps_core.dart';
 
 import '../keeper_controller.dart';
 import 'activity_screen.dart';
+import 'approval_screen.dart';
 import 'common.dart';
 import 'entry_screen.dart';
 import 'pair_screen.dart';
 import 'recovery_screen.dart';
+import 'theme.dart';
 
 class HomeScreen extends StatelessWidget {
   final KeeperController controller;
@@ -18,12 +20,16 @@ class HomeScreen extends StatelessWidget {
     required this.activePrompt,
   });
 
+  void _go(BuildContext context, Widget w) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => w));
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final text = Theme.of(context).textTheme;
+        final t = Theme.of(context).textTheme;
+        final cs = Theme.of(context).colorScheme;
         if (!controller.ready) {
           return Scaffold(
             body: Center(
@@ -38,151 +44,126 @@ class HomeScreen extends StatelessWidget {
         }
         final entries = controller.entries;
         final hosts = controller.hosts;
+        const white = Colors.white;
+        final dimWhite = white.withValues(alpha: 0.78);
         return Scaffold(
-          appBar: AppBar(
-            title: const Text('RPS Keeper'),
-            actions: [
-              IconButton(
-                key: const Key('open-activity'),
-                tooltip: 'Activity',
-                icon: const Icon(Icons.history),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => ActivityScreen(controller: controller),
-                  ),
-                ),
-              ),
-              IconButton(
-                key: const Key('open-recovery'),
-                tooltip: 'Recovery key',
-                icon: const Icon(Icons.health_and_safety_outlined),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => RecoveryScreen(controller: controller),
-                  ),
-                ),
-              ),
-            ],
-          ),
           floatingActionButton: FloatingActionButton.extended(
             key: const Key('pair'),
-            icon: const Icon(Icons.qr_code_rounded),
+            icon: const Icon(Icons.qr_code_2_rounded),
             label: const Text('Pair computer'),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => PairScreen(controller: controller),
-              ),
-            ),
+            onPressed: () => _go(context, PairScreen(controller: controller)),
           ),
           body: Stack(
             children: [
               ListView(
-                padding: const EdgeInsets.only(bottom: 96),
+                padding: const EdgeInsets.only(bottom: 104),
                 children: [
-                  ListTile(
-                    key: const Key('status'),
-                    leading: Icon(
-                      controller.running
-                          ? Icons.wifi_tethering
-                          : Icons.portable_wifi_off,
-                      color: controller.running ? Colors.green : null,
-                    ),
-                    title: Text(
-                      controller.running ? 'Ready for requests' : 'Stopped',
-                    ),
-                    subtitle: Text(
-                      controller.running
-                          ? '${controller.lanAddress ?? 'no network'}:${controller.boundPort}'
-                          : 'Computers cannot reach this phone',
-                    ),
-                    trailing: Switch(
-                      value: controller.running,
-                      onChanged: (v) =>
-                          v ? controller.start() : controller.stop(),
+                  Band(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              'RPS Keeper',
+                              style: t.titleMedium?.copyWith(color: dimWhite),
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              key: const Key('open-activity'),
+                              tooltip: 'Activity',
+                              color: white,
+                              icon: const Icon(Icons.history_rounded),
+                              onPressed: () => _go(
+                                context,
+                                ActivityScreen(controller: controller),
+                              ),
+                            ),
+                            IconButton(
+                              key: const Key('open-recovery'),
+                              tooltip: 'Recovery key',
+                              color: white,
+                              icon: const Icon(
+                                Icons.health_and_safety_outlined,
+                              ),
+                              onPressed: () => _go(
+                                context,
+                                RecoveryScreen(controller: controller),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          controller.keeper.name,
+                          style: t.displaySmall?.copyWith(color: white),
+                        ),
+                        const SizedBox(height: 16),
+                        _StatusPill(controller: controller),
+                      ],
                     ),
                   ),
-                  _Header('Secrets (${entries.length})'),
+                  _Section('Secrets', entries.length),
                   if (entries.isEmpty)
-                    const ListTile(
-                      title: Text('Nothing stored yet'),
-                      subtitle: Text(
-                        'Add secrets from a paired computer with `rps add`.',
-                      ),
+                    const _Empty(
+                      'Nothing stored yet',
+                      'On a paired computer: rps add "GitHub"',
                     ),
                   for (final e in entries)
                     ListTile(
-                      leading: Icon(typeIcon(e.type)),
+                      leading: _TypeBadge(e.type),
                       title: Text(e.label),
                       subtitle: Text(
                         [
                           typeName(e.type),
                           if (e.policy.release == Release.phoneOnly)
                             'phone only',
-                        ].join(' - '),
+                          if (e.policy.minIntervalSeconds > 0)
+                            'limit ${e.policy.minIntervalSeconds}s',
+                        ].join('  ·  '),
                       ),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              EntryScreen(controller: controller, entry: e),
-                        ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => _go(
+                        context,
+                        EntryScreen(controller: controller, entry: e),
                       ),
                     ),
-                  _Header('Computers (${hosts.length})'),
+                  _Section('Computers', hosts.length),
                   if (hosts.isEmpty)
-                    const ListTile(title: Text('No computer paired')),
+                    const _Empty(
+                      'No computer paired',
+                      'Tap Pair computer, then run rps pair --scan',
+                    ),
                   for (final h in hosts)
                     ListTile(
-                      leading: const Icon(Icons.laptop),
+                      leading: const _TypeBadge(null),
                       title: Text(h.name),
                       subtitle: Text(
                         controller.keeper.lockoutFor(h.pub) != null
-                            ? 'Paused after repeated denials - tap to resume'
-                            : 'Key ${hexEncode(h.pub).substring(0, 12)}...',
+                            ? 'Paused after repeated denials. Tap to resume.'
+                            : 'Paired ${h.pairedAt.toLocal().toString().substring(0, 10)}  ·  key ${hexEncode(h.pub).substring(0, 8)}',
                       ),
                       onTap: controller.keeper.lockoutFor(h.pub) != null
                           ? controller.clearLockouts
                           : null,
                       trailing: IconButton(
-                        tooltip: 'Remove',
-                        icon: const Icon(Icons.link_off),
-                        onPressed: () async {
-                          final ok = await showDialog<bool>(
-                            context: context,
-                            builder: (c) => AlertDialog(
-                              title: Text('Remove ${h.name}?'),
-                              content: const Text(
-                                'It will no longer be able to ask for secrets.',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(c, false),
-                                  child: const Text('Cancel'),
-                                ),
-                                FilledButton(
-                                  onPressed: () => Navigator.pop(c, true),
-                                  child: const Text('Remove'),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (ok == true) await controller.removeHost(h);
-                        },
+                        tooltip: 'Remove ${h.name}',
+                        icon: Icon(Icons.link_off_rounded, color: cs.error),
+                        onPressed: () => _confirmRemove(context, h),
                       ),
                     ),
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(
-                      'Each secret has its own hardware key. Every request needs your fingerprint or face.',
-                      style: text.bodySmall,
-                    ),
-                  ),
                 ],
               ),
               ValueListenableBuilder<Prompt?>(
                 valueListenable: activePrompt,
                 builder: (context, p, _) => p == null
                     ? const SizedBox.shrink()
-                    : Positioned.fill(child: _PendingOverlay(p)),
+                    : Positioned.fill(
+                        child: Material(
+                          color: cs.surface,
+                          child: RequestView(prompt: p),
+                        ),
+                      ),
               ),
             ],
           ),
@@ -190,45 +171,139 @@ class HomeScreen extends StatelessWidget {
       },
     );
   }
-}
 
-class _Header extends StatelessWidget {
-  final String text;
-  const _Header(this.text);
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-    child: Text(text, style: Theme.of(context).textTheme.titleSmall),
-  );
-}
-
-/// Shown behind the native biometric sheet so the user sees, in the app's
-/// own words, what the fingerprint will authorise.
-class _PendingOverlay extends StatelessWidget {
-  final Prompt p;
-  const _PendingOverlay(this.p);
-  @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: Theme.of(context).colorScheme.surface,
-    child: SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SizedBox(height: 48),
-            Icon(typeIcon(p.type), size: 48),
-            const SizedBox(height: 16),
-            Text(p.title, style: Theme.of(context).textTheme.headlineSmall),
-            const SizedBox(height: 8),
-            Text('Requested by ${p.hostName}'),
-            if (p.hostNote != null && p.hostNote!.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              UntrustedNote(p.hostNote!),
-            ],
-          ],
+  Future<void> _confirmRemove(BuildContext context, TrustedHost h) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Remove ${h.name}?'),
+        content: const Text(
+          'It will no longer be able to ask for secrets. Its stored copies stay unreadable.',
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Rps.red,
+              minimumSize: const Size(64, 44),
+            ),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Remove'),
+          ),
+        ],
       ),
-    ),
-  );
+    );
+    if (ok == true) await controller.removeHost(h);
+  }
+}
+
+class _StatusPill extends StatelessWidget {
+  final KeeperController controller;
+  const _StatusPill({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final on = controller.running;
+    final t = Theme.of(context).textTheme;
+    return Container(
+      key: const Key('status'),
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(40),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: on ? const Color(0xFF6CF0A6) : const Color(0xFFFFB4B6),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              on
+                  ? 'Listening on ${controller.lanAddress ?? 'no network'}:${controller.boundPort}'
+                  : 'Off. Computers cannot reach this phone.',
+              style: t.bodyMedium?.copyWith(color: Colors.white),
+            ),
+          ),
+          Switch(
+            value: on,
+            activeTrackColor: Colors.white.withValues(alpha: 0.35),
+            onChanged: (v) => v ? controller.start() : controller.stop(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Section extends StatelessWidget {
+  final String title;
+  final int count;
+  const _Section(this.title, this.count);
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 28, 20, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Text(title, style: t.titleLarge),
+          const SizedBox(width: 8),
+          Text('$count', style: t.bodySmall),
+        ],
+      ),
+    );
+  }
+}
+
+class _Empty extends StatelessWidget {
+  final String title;
+  final String hint;
+  const _Empty(this.title, this.hint);
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: t.bodyLarge),
+          Text(
+            hint,
+            style: Rps.w(Rps.mono, 13, 500, color: t.bodySmall?.color),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TypeBadge extends StatelessWidget {
+  final SecretType? type;
+  const _TypeBadge(this.type);
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: cs.primaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Icon(typeIcon(type), size: 20, color: cs.onPrimaryContainer),
+    );
+  }
 }

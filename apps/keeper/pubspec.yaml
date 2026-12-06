@@ -21,3 +21,13 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: RedHatDisplay
+      fonts:
+        - asset: assets/fonts/RedHatDisplay.ttf
+    - family: RedHatText
+      fonts:
+        - asset: assets/fonts/RedHatText.ttf
+    - family: RedHatMono
+      fonts:
+        - asset: assets/fonts/RedHatMono.ttf

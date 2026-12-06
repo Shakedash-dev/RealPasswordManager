@@ -36,18 +36,25 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Send "Bank" to work-laptop'), findsOneWidget);
+      expect(find.text('Send to computer'), findsOneWidget);
+      final tag = find.byKey(const Key('tag-label'));
+      expect(t.widget<Text>(tag).data, 'Bank');
       expect(find.text('Requested by work-laptop'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Send "Bank" to work-laptop'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('match-code')), findsNothing);
       final note = find.byKey(const Key('untrusted-note'));
       expect(note, findsOneWidget);
       expect(
-        find.descendant(of: note, matching: find.text('Send "Gmail" please')),
+        find.descendant(of: note, matching: find.text('"Send "Gmail" please"')),
         findsOneWidget,
       );
       expect(
         find.descendant(
           of: note,
-          matching: find.textContaining('NOT VERIFIED'),
+          matching: find.textContaining('not verified'),
         ),
         findsOneWidget,
       );
@@ -130,8 +137,8 @@ void main() {
       await t.pumpAndSettle();
       expect(plat.secure, isTrue);
       expect(find.byKey(const Key('seed-grid')), findsOneWidget);
-      expect(find.text('1. w0'), findsOneWidget);
-      expect(find.text('12. w11'), findsOneWidget);
+      expect(find.textContaining('w0', findRichText: true), findsOneWidget);
+      expect(find.textContaining('w3', findRichText: true), findsOneWidget);
       await t.tap(find.byKey(const Key('done')));
       await t.pumpAndSettle();
       await f;

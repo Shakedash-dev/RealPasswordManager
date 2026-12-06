@@ -4,9 +4,110 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rps_core/rps_core.dart';
 
 import 'common.dart';
+import 'theme.dart';
 
-/// Yes/no approval. Everything except the boxed note comes from the phone's
-/// own registry / pairing records. Auto-denies after [timeout].
+String verbFor(PromptAction a) => switch (a) {
+  PromptAction.create => 'Save on this phone',
+  PromptAction.reveal => 'Send to computer',
+  PromptAction.showOnPhone => 'Show on this phone',
+  PromptAction.totp => 'Send a one-time code',
+  PromptAction.delete => 'Delete for good',
+  PromptAction.pair => 'Pair a new computer',
+};
+
+/// The request, laid out like a token's confirm display: what (the phone's
+/// own label on a tag), where to (host from the pairing record), the match
+/// code, and the host's unverified note last. Auto-denies after [timeout].
+class RequestView extends StatelessWidget {
+  final Prompt prompt;
+  final Widget? footer;
+  const RequestView({super.key, required this.prompt, this.footer});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = prompt;
+    final t = Theme.of(context).textTheme;
+    final destructive = p.action == PromptAction.delete;
+    const onBand = Colors.white;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Band(
+          color: destructive ? Rps.red : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                label: p.title,
+                excludeSemantics: true,
+                child: Text(
+                  verbFor(p.action),
+                  key: const Key('approval-verb'),
+                  style: t.headlineSmall?.copyWith(color: onBand),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  const Icon(Icons.laptop_rounded, size: 18, color: onBand),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Requested by ${p.hostName}',
+                      style: t.bodyLarge?.copyWith(
+                        color: onBand.withValues(alpha: 0.9),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (p.matchCode != null) ...[
+                const SizedBox(height: 22),
+                CodeReadout(p.matchCode!, color: onBand),
+              ],
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+            children: [
+              KeyTag(
+                label: p.action == PromptAction.pair ? p.hostName : p.label,
+                type: p.type,
+              ),
+              if (p.hostNote != null && p.hostNote!.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                UntrustedNote(p.hostNote!),
+              ],
+              const SizedBox(height: 20),
+              Text(
+                _consequence(p),
+                key: const Key('consequence'),
+                style: t.bodyMedium,
+              ),
+            ],
+          ),
+        ),
+        ?footer,
+      ],
+    );
+  }
+}
+
+String _consequence(Prompt p) => switch (p.action) {
+  PromptAction.reveal =>
+    'Your fingerprint unlocks only this secret. It goes to ${p.hostName} over the encrypted link. Nothing else is decrypted.',
+  PromptAction.showOnPhone =>
+    'It appears on this screen only and is never sent.',
+  PromptAction.totp =>
+    'Only the 6-8 digit code is sent. The seed stays on this phone.',
+  PromptAction.create => 'A new hardware key is made for this secret alone.',
+  PromptAction.delete => 'The key is destroyed. The copy on the computer becomes unreadable for good.',
+  PromptAction.pair =>
+    '${p.hostName} will be able to ask for secrets. Every request still needs you.',
+};
+
 class ApprovalScreen extends StatefulWidget {
   final Prompt prompt;
   final Duration timeout;
@@ -22,12 +123,18 @@ class ApprovalScreen extends StatefulWidget {
 
 class _ApprovalScreenState extends State<ApprovalScreen> {
   Timer? _t;
+  late int _left = widget.timeout.inSeconds;
 
   @override
   void initState() {
     super.initState();
-    _t = Timer(widget.timeout, () {
-      if (mounted) Navigator.of(context).pop(false);
+    _t = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return;
+      setState(() => _left--);
+      if (_left <= 0) {
+        t.cancel();
+        Navigator.of(context).pop(false);
+      }
     });
   }
 
@@ -40,67 +147,48 @@ class _ApprovalScreenState extends State<ApprovalScreen> {
   @override
   Widget build(BuildContext context) {
     final p = widget.prompt;
-    final text = Theme.of(context).textTheme;
     final destructive = p.action == PromptAction.delete;
+    final t = Theme.of(context).textTheme;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) Navigator.of(context).pop(false);
       },
       child: Scaffold(
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Spacer(),
-                Icon(typeIcon(p.type), size: 48),
-                const SizedBox(height: 16),
-                Text(
-                  p.title,
-                  key: const Key('approval-title'),
-                  style: text.headlineSmall,
-                ),
-                const SizedBox(height: 8),
-                Text('Requested by ${p.hostName}', style: text.bodyLarge),
-                if (p.hostNote != null && p.hostNote!.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  UntrustedNote(p.hostNote!),
+        body: RequestView(
+          prompt: p,
+          footer: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+              child: Column(
+                children: [
+                  Text('Denies itself in ${_left}s', style: t.bodySmall),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          key: const Key('deny'),
+                          onPressed: () => Navigator.of(context).pop(false),
+                          child: const Text('Deny'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: FilledButton(
+                          key: const Key('approve'),
+                          style: destructive
+                              ? FilledButton.styleFrom(backgroundColor: Rps.red)
+                              : null,
+                          onPressed: () => Navigator.of(context).pop(true),
+                          child: Text(destructive ? 'Delete' : 'Approve'),
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
-                const Spacer(),
-                Text(
-                  'If you did not just ask for this on ${p.hostName}, deny it.',
-                  style: text.bodySmall,
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        key: const Key('deny'),
-                        onPressed: () => Navigator.of(context).pop(false),
-                        child: const Text('Deny'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton(
-                        key: const Key('approve'),
-                        style: destructive
-                            ? FilledButton.styleFrom(
-                                backgroundColor: Theme.of(context)
-                                    .colorScheme
-                                    .error,
-                              )
-                            : null,
-                        onPressed: () => Navigator.of(context).pop(true),
-                        child: Text(destructive ? 'Delete' : 'Approve'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+              ),
             ),
           ),
         ),

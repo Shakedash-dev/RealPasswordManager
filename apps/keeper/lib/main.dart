@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'keeper_controller.dart';
 import 'platform/android.dart';
 import 'ui/home_screen.dart';
+import 'ui/theme.dart';
 import 'ui/ui_bridge.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
@@ -34,12 +35,8 @@ class KeeperApp extends StatelessWidget {
     return MaterialApp(
       title: 'RPS Keeper',
       navigatorKey: navigatorKey,
-      theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
-      darkTheme: ThemeData(
-        colorSchemeSeed: Colors.indigo,
-        brightness: Brightness.dark,
-        useMaterial3: true,
-      ),
+      theme: Rps.theme(Brightness.light),
+      darkTheme: Rps.theme(Brightness.dark),
       home: HomeScreen(
         controller: controller,
         activePrompt: vault.activePrompt,
