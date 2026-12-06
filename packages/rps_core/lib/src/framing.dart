@@ -171,7 +171,9 @@ class SecureChannel {
 /// Noise protocol name anyway: a wrong mode fails the handshake.
 enum ConnectMode {
   session(1), // Noise_IK, host already trusted
-  pair(2); // Noise_IKpsk2, psk from QR
+  pair(2), // Noise_IKpsk2, psk from QR
+  pubRequest(3), // manual pairing: "send me your static key", offer open only
+  pairCode(4); // Noise_IKpsk2, psk derived from the typed pairing code
 
   final int wire;
   const ConnectMode(this.wire);
@@ -189,9 +191,14 @@ Future<SecureChannel> clientHandshake(
   required NoiseKeyPair hostKey,
   required Uint8List keeperPub,
   Uint8List? psk,
+  bool pskFromCode = false,
   Duration timeout = const Duration(seconds: 15),
 }) async {
-  final mode = psk == null ? ConnectMode.session : ConnectMode.pair;
+  final mode = psk == null
+      ? ConnectMode.session
+      : pskFromCode
+      ? ConnectMode.pairCode
+      : ConnectMode.pair;
   try {
     // payload1 is replayable in IK, so it never carries a request.
     final (ini, m1) = await NoiseInitiator.start(

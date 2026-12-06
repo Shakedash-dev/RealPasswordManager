@@ -303,6 +303,55 @@ void main() {
     expect(vault.prompts.last.label, 'Bank');
   });
 
+  test('pair ADDR CODE: typed fallback pairs and works after', () async {
+    final offer = keeper.startPairing(address: '127.0.0.1:${server.port}');
+    final r = await rps([
+      'pair',
+      '--name',
+      'typed',
+      '127.0.0.1:${server.port}',
+      formatPairCode(offer.code).toLowerCase(),
+    ]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(ui.confirms.single.label, 'typed');
+    expect(r.stderr, contains('Confirm "typed" on the phone'));
+    expect(out(await rps(['ping'])), contains('Pixel'));
+  });
+
+  test('pair with no args asks for address and code', () async {
+    final offer = keeper.startPairing(address: '127.0.0.1:${server.port}');
+    final r = await rps([
+      'pair',
+      '--name',
+      'asked',
+    ], stdinText: '127.0.0.1:${server.port}\n${offer.code}\n');
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(r.stderr, contains('Phone address: '));
+    expect(r.stderr, contains('Code: '));
+    expect(ui.confirms.single.label, 'asked');
+  });
+
+  test('pair with a wrong code fails cleanly, no prompt', () async {
+    final offer = keeper.startPairing(address: '127.0.0.1:${server.port}');
+    final wrong = offer.code == 'A' * 16 ? 'B' * 16 : 'A' * 16;
+    final r = await rps(['pair', '127.0.0.1:${server.port}', wrong]);
+    expect(r.exitCode, 1);
+    expect(r.stderr, contains('pairing failed'));
+    expect(ui.confirms, isEmpty);
+  });
+
+  test('pair with a malformed code is a usage error', () async {
+    final r = await rps(['pair', '127.0.0.1:${server.port}', 'ABCD']);
+    expect(r.exitCode, 64);
+    expect(r.stderr, contains('16 letters'));
+  });
+
+  test('pair by code with no offer open on the phone', () async {
+    final r = await rps(['pair', '127.0.0.1:${server.port}', 'A' * 16]);
+    expect(r.exitCode, 1);
+    expect(r.stderr, contains('no pairing code open'));
+  });
+
   test('pair --scan without zbarcam explains the fallback', () async {
     final r = await rps(['pair', '--scan']);
     expect(r.exitCode, 1);

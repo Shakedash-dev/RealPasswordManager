@@ -21,6 +21,11 @@ abstract final class Exit {
   static const usage = 64;
 }
 
+class _Fail implements Exception {
+  final String message;
+  _Fail(this.message);
+}
+
 class _Usage implements Exception {
   final String message;
   _Usage(this.message);
@@ -97,7 +102,8 @@ Usage: rps [--addr host:port] <command> [options]
 
   pair --scan          Pair with the phone by scanning its QR with the webcam (needs zbarcam)
   pair --image FILE    ...or read the QR from a photo (needs zbarimg)
-  pair <code|->        ...or paste the code shown under the QR (- reads stdin)
+  pair [ADDR CODE]     ...or type the address and code the phone shows (asks if omitted)
+  pair -               ...or pipe the QR text in
   ping                 Check the phone is reachable
   ls [--json]          List labels (never secrets)
   add <label>          Store a secret (prompted, --stdin, --file F or --on-phone)
@@ -173,6 +179,9 @@ Future<int> runRps(
   } on _Usage catch (e) {
     stderr.writeln('rps: ${e.message}');
     return Exit.usage;
+  } on _Fail catch (e) {
+    stderr.writeln(red('rps: ${e.message}'));
+    return Exit.error;
   } on RpsError catch (e) {
     stderr.writeln(red('rps: ${_explain(e)}'));
     return e.code == ErrorCode.denied ? Exit.denied : Exit.error;
@@ -185,7 +194,9 @@ Future<int> runRps(
   } on SocketException catch (e) {
     stderr.writeln(
       'rps: cannot reach the phone (${e.message}). Is the RPS app '
-      'running and on the same network? Use --addr if its address changed.',
+      'running and on the same Wi-Fi? Some office and guest networks stop '
+      'devices reaching each other: the phone\'s hotspot avoids that. '
+      'Use --addr if the phone\'s address changed.',
     );
     return Exit.network;
   } on FramingException {
@@ -251,13 +262,6 @@ Future<int> _withKeeper(
 }
 
 Future<int> _pair(HostStore store, ArgResults c, String? addrOverride) async {
-  var code = c['image'] != null
-      ? await scanQrImage(c['image'] as String)
-      : c['scan'] == true
-      ? await scanQr()
-      : _need(c, 'pairing code');
-  if (code == '-') code = await utf8.decoder.bind(stdin).join();
-  final q = PairingOffer.parseQr(code.trim());
   final (hostKey, savedName) = await store.hostIdentity(
     defaultName: c['name'] as String?,
   );
@@ -266,6 +270,20 @@ Future<int> _pair(HostStore store, ArgResults c, String? addrOverride) async {
     name = c['name'] as String;
     await store.setHostName(name);
   }
+  final rest = c.rest;
+  final manual =
+      c['image'] == null &&
+      c['scan'] != true &&
+      (rest.isEmpty || rest.length == 2);
+  if (manual) return _pairManual(store, rest, addrOverride, hostKey, name);
+
+  var code = c['image'] != null
+      ? await scanQrImage(c['image'] as String)
+      : c['scan'] == true
+      ? await scanQr()
+      : _need(c, 'pairing code');
+  if (code == '-') code = await utf8.decoder.bind(stdin).join();
+  final q = PairingOffer.parseQr(code.trim());
   final addr = addrOverride ?? q.addr;
   final (h, p) = parseAddress(addr);
   final (client, r) = await RpsClient.pair(
@@ -279,6 +297,71 @@ Future<int> _pair(HostStore store, ArgResults c, String? addrOverride) async {
   await client.close();
   store.keeper = KeeperInfo('${r.json['name'] ?? q.name}', q.pub, addr);
   stdout.writeln('Paired with ${r.json['name'] ?? q.name}.');
+  return Exit.ok;
+}
+
+/// Typed fallback: the address and 16-character code shown on the phone.
+Future<int> _pairManual(
+  HostStore store,
+  List<String> rest,
+  String? addrOverride,
+  NoiseKeyPair hostKey,
+  String name,
+) async {
+  String ask(String q) {
+    stderr.write(q);
+    final l = stdin.readLineSync(encoding: utf8)?.trim() ?? '';
+    if (l.isEmpty) throw _Usage('nothing entered');
+    return l;
+  }
+
+  if (rest.isEmpty) {
+    stderr.writeln('On the phone: Pair computer > "No camera? Type it in".');
+  }
+  final addr =
+      addrOverride ?? (rest.isEmpty ? ask('Phone address: ') : rest[0]);
+  final rawCode = rest.isEmpty ? ask('Code: ') : rest[1];
+  final String code;
+  try {
+    code = normalizePairCode(rawCode);
+  } on FormatException catch (e) {
+    throw _Usage(e.message);
+  }
+  final (h, p) = parseAddress(addr);
+  final conn = await connectTcp(h, p);
+  final Uint8List pub;
+  try {
+    pub = await fetchKeeperPub(conn);
+  } on SocketException {
+    rethrow;
+  } catch (_) {
+    throw _Fail(
+      'the phone has no pairing code open. Tap "Pair computer" on the phone, '
+      'then run this again.',
+    );
+  }
+  final (
+    client,
+    r,
+  ) = await RpsClient.pair(
+    await connectTcp(h, p),
+    hostKey: hostKey,
+    keeperPub: pub,
+    psk: await pairCodePsk(code),
+    pskFromCode: true,
+    hostName: name,
+    onMatchCode: (m) => waitingFor('Confirm "$name" on the phone', m),
+  ).catchError((Object e) {
+    if (e is RpsError) throw e;
+    throw _Fail(
+      'pairing failed. Check the code (it works once and expires in 2 minutes) '
+      'and tap "New code" on the phone to try again.',
+    );
+  });
+  await client.close();
+  final keeperName = '${r.json['name'] ?? 'phone'}';
+  store.keeper = KeeperInfo(keeperName, pub, addr);
+  stdout.writeln('Paired with $keeperName.');
   return Exit.ok;
 }
 

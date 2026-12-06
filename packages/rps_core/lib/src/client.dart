@@ -32,6 +32,7 @@ class RpsClient {
     required Uint8List keeperPub,
     required Uint8List psk,
     required String hostName,
+    bool pskFromCode = false,
     Duration timeout = const Duration(minutes: 2),
     void Function(String code)? onMatchCode,
   }) async {
@@ -41,6 +42,7 @@ class RpsClient {
         hostKey: hostKey,
         keeperPub: keeperPub,
         psk: psk,
+        pskFromCode: pskFromCode,
       ),
     );
     try {

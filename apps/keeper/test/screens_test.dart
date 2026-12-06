@@ -193,6 +193,39 @@ void main() {
     await t.runAsync(() => c.stop());
   });
 
+  testWidgets('pair screen: typed fallback shows address and code', (t) async {
+    late KeeperController c;
+    final dir = Directory.systemTemp.createTempSync('pairm');
+    await t.runAsync(() async {
+      c = KeeperController(
+        platform: FakePlatform(dir.path),
+        vault: SoftwareVault(),
+        ui: _Ui(),
+        port: 0,
+        bindAddress: '127.0.0.1',
+      );
+      await c.init();
+    });
+    await t.pumpWidget(MaterialApp(home: PairScreen(controller: c)));
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    await t.pump();
+    final offer = c.keeper.activeOffer!;
+    expect(find.byKey(const Key('pair-code')), findsNothing);
+    await t.scrollUntilVisible(
+      find.byKey(const Key('pair-manual')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.tap(find.byKey(const Key('pair-manual')));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.text(formatPairCode(offer.code)), findsOneWidget);
+    expect(find.text(offer.address), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    await t.runAsync(() => c.stop());
+  });
+
   testWidgets('pair', (t) async {
     late KeeperController c;
     final dir = Directory.systemTemp.createTempSync('shots');
@@ -215,6 +248,18 @@ void main() {
       await expectLater(
         find.byType(MaterialApp),
         matchesGoldenFile('goldens/pair.png'),
+      );
+      await t.tap(find.byKey(const Key('pair-manual')));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.scrollUntilVisible(
+        find.byKey(const Key('pair-code')),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await t.pump(const Duration(milliseconds: 400));
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('goldens/pair_manual.png'),
       );
     }
     await t.pumpWidget(const SizedBox());

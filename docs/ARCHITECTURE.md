@@ -68,6 +68,8 @@ magic "RPS1" | version u8 | entry_id 16B | type u8 | chunk_size u32 | wrapped_de
 - **Pairing** (once): keeper shows QR = `{keeper_static_pub, one-time 32B psk, ip:port, name}`. Host runs
   `rps pair`, scans/pastes it, handshakes with **IKpsk2** (psk from QR). Keeper stores host static key as trusted
   (user confirms host name on phone). PSK is single-use and expires in 2 minutes.
+  Fallback without a camera (added at the user's request): the phone also shows `ip:port` plus a 16-character
+  code (80 bits) that the user types into `rps pair`. The psk is derived from the code; see PROTOCOL.md.
 - Later sessions: plain IK. Keeper rejects unknown host statics before any application data.
 - Discovery: last known address, mDNS later.
 

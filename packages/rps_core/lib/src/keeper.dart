@@ -8,6 +8,7 @@ import 'audit.dart';
 import 'blob.dart';
 import 'framing.dart';
 import 'noise.dart';
+import 'pair_code.dart';
 import 'protocol.dart';
 import 'recovery.dart';
 import 'registry.dart';
@@ -34,6 +35,10 @@ class PairingOffer {
   final String address;
   final String name;
   final DateTime expiresAt;
+
+  /// Manual fallback: 16-character code typed on the computer together with
+  /// [address]. See pair_code.dart.
+  final String code;
   int failedAttempts = 0;
   PairingOffer._(
     this.keeperPub,
@@ -41,6 +46,7 @@ class PairingOffer {
     this.address,
     this.name,
     this.expiresAt,
+    this.code,
   );
 
   String toQr() => jsonEncode({
@@ -149,6 +155,7 @@ class Keeper {
         address,
         name,
         now().add(pairingTtl),
+        pairCodeFromBytes(_random(10)),
       );
 
   void cancelPairing() => _offer = null;
@@ -293,7 +300,17 @@ class Keeper {
         conn.writeFrame(m2);
         return (SecureChannel(conn, sess), host);
       case ConnectMode.pair:
-        return _acceptPairing(conn, msg1);
+        final offer = activeOffer;
+        if (offer == null) return null;
+        return _acceptPairing(conn, msg1, offer, offer.psk);
+      case ConnectMode.pubRequest:
+        // Only while a code is on screen; otherwise behave like a closed door.
+        if (activeOffer != null && msg1.isEmpty) conn.writeFrame(staticKey.pub);
+        return null;
+      case ConnectMode.pairCode:
+        final offer = activeOffer;
+        if (offer == null) return null;
+        return _acceptPairing(conn, msg1, offer, await pairCodePsk(offer.code));
       case null:
         return null;
     }
@@ -302,13 +319,13 @@ class Keeper {
   Future<(SecureChannel, TrustedHost)?> _acceptPairing(
     FramedConnection conn,
     Uint8List msg1,
+    PairingOffer offer,
+    Uint8List psk,
   ) async {
-    final offer = activeOffer;
-    if (offer == null) return null;
     final r = await NoiseResponder.read(
       staticKey: staticKey,
       msg1: msg1,
-      psk: offer.psk,
+      psk: psk,
     );
     final (m2, sess) = await r.respond();
     conn.writeFrame(m2);

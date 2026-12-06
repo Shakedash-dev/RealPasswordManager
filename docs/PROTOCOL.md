@@ -12,7 +12,8 @@ TCP
        └ app    u32 BE json_len | JSON object (<= 64 KiB) | binary body
 ```
 
-- First frame on a connection: `mode u8 | Noise msg1`. mode 1 = session (IK), 2 = pairing (IKpsk2).
+- First frame on a connection: `mode u8 | Noise msg1`. mode 1 = session (IK), 2 = pairing (IKpsk2),
+  3 = key request and 4 = pairing by typed code (see below).
   The mode is also bound by the Noise protocol name, so lying about it fails the handshake.
 - msg1/msg2 payloads are empty. IK msg1 is replayable, so it never carries a request.
 - App messages are capped at 256 MiB (whole message held in memory in v1).
@@ -34,6 +35,27 @@ in its trusted-host list. So an unknown host gets no keeper response bytes at al
    psk attempts.
 5. Phone asks "Pair with <name>?". On yes the host static key is stored. The same channel then
    accepts normal requests.
+
+### Typed fallback (no camera)
+
+Added after the first device test, at the user's request. The phone also shows its address and
+a 16-character code (`ABCD-EFGH-2345-WXYZ`, 80 random bits, RFC 4648 base32). On input, case,
+spaces and dashes are ignored, and 0/1/8 are read as O/I/B. The user runs `rps pair` and types both.
+
+1. Host connects with first frame `3` (no msg1). If a pairing offer is open, the keeper answers
+   one frame holding its 32-byte static key and closes. With no offer open it closes silently.
+   This key is unauthenticated.
+2. Host reconnects with mode 4: the same IKpsk2 flow as above, with
+   `psk = SHA-256("rps-pair-code-v1" | normalized code)`.
+   - A man in the middle who swapped the key in step 1 cannot build msg2 without the psk, so
+     the host's handshake fails.
+   - A successful msg2 proves the keeper holds both the code and the key's private half.
+3. Everything else matches the QR flow: pair_hello, burn before the prompt, 5 failed attempts
+   shared with the QR psk, 2-minute TTL, and confirmation of name and match code.
+
+Strength: a fake host can try to guess the code offline from one msg2. That is 2^80 work
+inside a 2-minute window. The QR keeps its full 32-byte random psk, and modes 2 and 4 never
+accept each other's psk.
 
 ## Requests
 
