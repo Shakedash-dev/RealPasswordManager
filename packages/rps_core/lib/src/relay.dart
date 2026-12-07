@@ -166,8 +166,16 @@ class _Pipe {
   /// saves a relay message per command and the host knows when it is done.
   final bool announceClose;
 
-  _Pipe(this.relay, this.outTopic, this.sid, {this.announceClose = true})
-    : maxBuffered = 256;
+  /// Told about each publish outcome (the keeper shows relay trouble).
+  final void Function(Object? error)? onPublish;
+
+  _Pipe(
+    this.relay,
+    this.outTopic,
+    this.sid, {
+    this.announceClose = true,
+    this.onPublish,
+  }) : maxBuffered = 256;
 
   Stream<List<int>> get input => _in.stream;
 
@@ -196,7 +204,9 @@ class _Pipe {
       if (_in.isClosed && !m.close) return;
       try {
         await relay.publish(outTopic, m.encode());
+        onPublish?.call(null);
       } catch (e) {
+        onPublish?.call(e);
         if (!_in.isClosed) {
           _in.addError(e);
           await _in.close();
@@ -298,6 +308,11 @@ class RelayKeeperListener {
   Timer? _retry;
   bool online = false;
 
+  /// The last relay publish failure (e.g. the relay's daily quota), cleared
+  /// by the next successful publish. Without it a refused reply is invisible
+  /// on the phone: the computer just sees no answer.
+  Object? lastError;
+
   RelayKeeperListener(
     this.relay,
     this.keeper, {
@@ -372,6 +387,12 @@ class RelayKeeperListener {
     }
   }
 
+  void _publishResult(Object? e) {
+    if (e == null && lastError == null) return;
+    lastError = e;
+    onStatus?.call(online);
+  }
+
   void _setOnline(bool v) {
     if (online == v) return;
     online = v;
@@ -401,7 +422,13 @@ class RelayKeeperListener {
       if (m.seq != 0 || m.close) return; // not a session start
       final n = _sessions.keys.where((k) => k.startsWith('${e.topic}/')).length;
       if (n >= maxSessionsPerTopic) return;
-      pipe = _Pipe(relay, out, m.sid, announceClose: false);
+      pipe = _Pipe(
+        relay,
+        out,
+        m.sid,
+        announceClose: false,
+        onPublish: _publishResult,
+      );
       _sessions[key] = pipe;
       final p = pipe;
       keeper
@@ -422,10 +449,16 @@ class RelayKeeperListener {
     _pairOut = '$base-k';
     await keeper.acceptInvite(invite);
     await refresh(force: true);
-    await relay.publish(
-      _pairOut!,
-      jsonEncode({'v': 2, 'keeper_pub': _hex(keeper.staticKey.pub)}),
-    );
+    try {
+      await relay.publish(
+        _pairOut!,
+        jsonEncode({'v': 2, 'keeper_pub': _hex(keeper.staticKey.pub)}),
+      );
+      _publishResult(null);
+    } catch (e) {
+      _publishResult(e);
+      rethrow;
+    }
   }
 
   Future<void> stop() async {
@@ -498,8 +531,13 @@ class MemoryRelay implements Relay {
   final int maxBody;
   MemoryRelay({this.maxBody = 4096});
 
+  /// When set, publishes to topics it accepts throw this (quota, outage).
+  Object? Function(String topic)? failWith;
+
   @override
   Future<void> publish(String topic, String body) async {
+    final f = failWith?.call(topic);
+    if (f != null) throw f;
     if (utf8.encode(body).length > maxBody) {
       throw StateError('relay: message too large');
     }

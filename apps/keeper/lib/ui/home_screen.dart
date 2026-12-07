@@ -208,6 +208,7 @@ class _StatusPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final on = controller.running;
     final online = controller.online;
+    final err = on ? controller.relayError : null;
     final t = Theme.of(context).textTheme;
     return Container(
       key: const Key('status'),
@@ -223,7 +224,7 @@ class _StatusPill extends StatelessWidget {
             height: 10,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: !on
+              color: !on || err != null
                   ? const Color(0xFFFFB4B6)
                   : online
                   ? const Color(0xFF6CF0A6)
@@ -235,6 +236,8 @@ class _StatusPill extends StatelessWidget {
             child: Text(
               !on
                   ? 'Off. Computers cannot reach this phone.'
+                  : err != null
+                  ? 'Relay refused the last reply: $err'
                   : online
                   ? 'Online. Ready for your computers.'
                   : 'Connecting to the relay...',

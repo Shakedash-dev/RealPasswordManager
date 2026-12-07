@@ -237,6 +237,26 @@ void main() {
       await c.close();
     });
 
+    test('a refused keeper reply shows up as lastError, then clears', () async {
+      final p = await pair();
+      final statuses = <bool>[];
+      await listener.stop();
+      listener = RelayKeeperListener(relay, rig.keeper, onStatus: statuses.add);
+      await listener.start();
+      relay.failWith = (t) => t == p.k2h ? StateError('quota') : null;
+      await expectLater(
+        session(p.h2k, p.k2h).timeout(const Duration(milliseconds: 500)),
+        throwsA(anything),
+      );
+      expect(listener.lastError, isA<StateError>());
+      expect(listener.online, isTrue, reason: 'still subscribed');
+      relay.failWith = null;
+      final c = await session(p.h2k, p.k2h);
+      expect((await c.request(Op.ping, {})).json['ok'], isTrue);
+      expect(listener.lastError, isNull);
+      await c.close();
+    });
+
     test('every relay message fits the 4096-byte limit', () async {
       // MemoryRelay throws on oversize bodies, so the large test above
       // already proves it; this checks the bound directly.

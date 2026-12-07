@@ -311,7 +311,8 @@ Future<RpsClient> _connectRelay(
       if (attempt >= 1) {
         throw _Fail(
           'the phone did not answer. Is RPS Keeper running and online? '
-          '(It needs internet access; any network works.)',
+          '(It needs internet access; any network works. If its status '
+          'line says the relay refused a reply, the relay hit a limit.)',
         );
       }
     } on FramingException {

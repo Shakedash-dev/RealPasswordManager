@@ -1,7 +1,8 @@
 # RPS Keeper (Android)
 
 The phone half of RPS. Holds one Android Keystore key per secret, answers
-requests from paired computers over the LAN (Noise IK), and asks for your
+requests from paired computers through an encrypted relay (Noise IK over
+ntfy pub/sub, any network), and asks for your
 biometric for every single key operation.
 
 ## Build
@@ -10,25 +11,31 @@ biometric for every single key operation.
 flutter pub get
 flutter analyze
 flutter test
-flutter build apk --release   # signed with debug keys for now
+flutter build apk --release --split-per-abi   # signed with debug keys for now
 ```
 
-minSdk 30 (Android 11). Install: `adb install build/app/outputs/flutter-apk/app-release.apk`.
+minSdk 30 (Android 11). Install: `adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`.
+(The fat APK is ~69 MB because the bundled ML Kit QR model ships for three ABIs; arm64 alone is ~27 MB.)
 
 ## Layout
 
-- `lib/keeper_controller.dart`: owns the rps_core `Keeper`, the TCP listener (port 7787), state persistence.
+- `lib/keeper_controller.dart`: owns the rps_core `Keeper`, the relay subscription (`RelayKeeperListener`), the
+  relay URL (`relay.txt`), state persistence.
 - `lib/platform/android.dart`: `AndroidKeystoreVault` (per-entry keys) and the OS bridge, both over method channels.
-- `lib/ui/`: approval, phone-only secret display (FLAG_SECURE, auto-hide), on-phone input, pairing QR, policies.
-- `android/.../RpsApplication.kt`: owns the Flutter engine, so the listener survives without an activity.
+- `lib/ui/`: approval, phone-only secret display (FLAG_SECURE, auto-hide), on-phone input, pairing (QR scan via mobile_scanner, or typed code), policies.
+- `android/.../RpsApplication.kt`: owns the Flutter engine, so the relay subscription survives without an activity.
 - `KeystoreBridge.kt`: AES-256-GCM, StrongBox if present, `setUserAuthenticationParameters(0, BIOMETRIC_STRONG)`,
   invalidated on biometric enrollment, unlocked-device-only. BiometricPrompt + CryptoObject per seal/open.
 - `KeeperService.kt`: foreground service (`specialUse`), Wi-Fi lock, request notifications with a full-screen intent.
 
 ## Verified in CI / sandbox
 
-- Dart logic: controller init, wrapped static key, persistence across restart, pairing + create + reveal over
-  real TCP, phone-side policy change and delete (`test/controller_test.dart`).
+- Dart logic: controller init, wrapped static key, persistence across restart, pairing + create + reveal through
+  an in-memory relay, switching to a self-hosted relay from the QR, relay errors surfaced on the status line,
+  phone-side policy change and delete (`test/controller_test.dart`).
+- Pair screen with a fake camera: scan, typed code, bad code, leaving cancels (`test/screens_test.dart`).
+- The same relay code against the real ntfy.sh from the sandbox (`packages/rps_core`, `-t live`): pairing about
+  3 s, create + reveal about 3 s. Some runs failed with ntfy.sh's daily quota for the sandbox IP.
 - UI: approval screen wording (registry label as title, host text boxed as unverified), approve/deny/timeout,
   biometric-fail path, secure-window toggling, seed grid, auto-hide, on-phone input (`test/ui_test.dart`).
 - Kotlin compiles, Android lint passes with 0 errors, and debug + release APKs build.
@@ -38,6 +45,7 @@ minSdk 30 (Android 11). Install: `adb install build/app/outputs/flutter-apk/app-
 - Keystore key generation with these parameters, StrongBox fallback, per-use auth actually being enforced.
 - BiometricPrompt + CryptoObject flow, the `biometric+pin` two-prompt flow, key invalidation on enrollment.
 - Full-screen intent behaviour (Android 14+ may require the user to allow it), notification permission flow.
-- Foreground service + Wi-Fi lock surviving Doze and OEM battery savers. If the phone drops off the LAN when
-  idle, set "Unrestricted" battery for the app.
-- LAN address detection on real Wi-Fi.
+- The relay stream staying open under Doze and OEM battery savers (Samsung especially). If requests stop
+  arriving when the phone is idle, set the app's battery usage to "Unrestricted".
+- Camera scanning (mobile_scanner / ML Kit) and the CAMERA permission prompt.
+- ntfy.sh quota from a real phone and home IP. If the status line says the relay refused a reply, that is it.

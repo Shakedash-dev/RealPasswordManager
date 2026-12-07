@@ -40,6 +40,15 @@ class KeeperController extends ChangeNotifier {
 
   /// True once the relay subscription is up (requests can arrive).
   bool get online => _listener?.online ?? false;
+
+  /// Why the relay refused the phone's last reply, if it did ("daily quota
+  /// reached"), for the status line. Null when the last reply went out.
+  String? get relayError {
+    final e = _listener?.lastError;
+    if (e == null) return null;
+    return e is RelayException ? e.message : '$e';
+  }
+
   Keeper get keeper => _keeper!;
   bool get ready => _keeper != null;
 

@@ -101,38 +101,50 @@ recovery change: time, action, outcome, host name / key prefix, registry label, 
 records secrets or host notes. Records are SHA-256 hash-chained (`prev`, `hash`), and the app warns
 if the chain does not verify. The last 2000 records are kept.
 
-## Relay transport (v2, design, not implemented yet)
+## Relay transport (v2)
 
-Replaces direct TCP between host and keeper (ARCHITECTURE.md section 5). Everything inside Noise is unchanged.
+Replaces direct TCP between host and keeper (ARCHITECTURE.md section 5). Everything inside Noise is unchanged:
+the relay carries the same u16-length-prefixed frame stream a TCP socket would.
+Code: `packages/rps_core/lib/src/relay.dart`, `ntfy.dart`.
 
-Relay: ntfy-compatible HTTP pub/sub. Publish = `POST {relay}/{topic}` with a text body. Subscribe = streaming
-`GET {relay}/{topic}/json` (keeper keeps it open; host opens it for the duration of one command).
-Topic names: 26 base32 characters (128 random bits), prefixed `rps-`.
+Relay: ntfy-compatible HTTP pub/sub, default `https://ntfy.sh`, configurable (`rps --relay URL`, or a QR naming
+another relay). Publish = `POST {relay}/{topic}` with headers `Cache: no` (the server keeps no copy, so only live
+subscribers get it) and `Firebase: no`. Subscribe = streaming `GET {relay}/{t1,t2,...}/json`. The keeper keeps one
+open for all its hosts' topics; the host opens one for the duration of one command, and subscribes before it sends.
+Topic names: `rps-` + 26 base32 characters (128 random bits).
 
-Relay message body (UTF-8 JSON, at most ~3.5 KB so it stays under the 4 KB message limit):
+Relay message body (UTF-8 JSON, under ntfy's 4096-byte limit):
 
 ```
-{"v":2, "sid":"<16 hex>", "seq":n, "fin":bool, "d":"<base64 chunk of a frame>"}
+{"v":2, "s":"<16 hex session id>", "n":seq, "d":"<base64, at most 2400 raw bytes>", "c":true?}
 ```
 
-- One Noise frame is split into chunks; `fin` marks its last chunk. `seq` counts chunks per sid and direction.
-- The first frame of a sid carries the existing mode byte (1 session, 2 pairing).
-- Keeper: a new `sid` on a host's h2k topic = a new connection handed to `Keeper.serve`. Idle sids expire after the
-  existing idle timeout. Messages for unknown sids that are not a valid first frame are ignored.
-- Unknown host static at msg1: no msg2, nothing is posted (unchanged).
+- The framed byte stream is cut into chunks of at most 2400 bytes; `n` counts chunks per session and direction,
+  and the receiver reorders by it and drops duplicates. `c` marks the end of the session.
+- Each host has two topics, h2k (host to keeper) and k2h. A new `s` with `n`=0 on an h2k topic is a new connection
+  handed to `Keeper.serve` (at most 8 at once per topic).
+- Only the host sends `c`. The keeper never does (saves one relay message per command), and a keeper session that
+  sent nothing (unknown host at msg1) sends nothing at all.
 - Replays: a replayed IK msg1 gets a msg2 the attacker cannot use (no ephemeral private key); replayed transport
   chunks fail Noise decryption (nonce mismatch) and end that session.
+- When the keeper re-subscribes (host added or removed), it opens the new subscription and closes the old one only
+  once the new one is ready, so nothing falls in a gap. It subscribes to a new host's topics before it answers ok
+  to pairing, so the first command after pairing has a listener.
 
 Pairing over the relay:
 
-1. Host makes `pair_topic` (random), a 32-byte psk and prints a QR:
-   `{"v":2,"pub":hex(host_pub),"psk":hex,"relay":url,"topic":pair_topic,"name":host_name}` plus a 16-character
-   code form: relay = default, and both psk and pair_topic are derived from the code (HKDF), as in the typed
-   fallback above.
-2. Phone posts `{"v":2,"keeper_pub":hex}` to `{pair_topic}-k`.
-3. Host runs IKpsk2 (mode 2) to that key over `{pair_topic}-h` / `{pair_topic}-k`, then sends
-   `pair_hello{name, h2k, k2h}` with two fresh random topics. A swapped keeper key cannot complete msg2.
-4. Phone confirms name and match code, stores host static + topics, answers ok. pair_topic is never used again.
+1. Host makes a random 16-character base32 code (80 bits) and shows a QR `rps2:CODE` (or `rps2:CODE@relay-url`),
+   plus the code as text for a phone without a camera.
+   psk = SHA256("rps-pair-psk-v2|" + CODE). Pairing topic = `rps-` + base32(SHA256("rps-pair-topic-v2|" + CODE))
+   cut to 26 characters; `{topic}-h` is host to keeper, `{topic}-k` keeper to host.
+2. Phone posts `{"v":2,"keeper_pub":hex}` to `{topic}-k`.
+3. Host runs IKpsk2 (mode 2) to that key over the pairing topics, then sends
+   `pair_hello{name, ..., relay:{h2k, k2h}}` with two fresh random topics. A swapped keeper key cannot complete
+   msg2 without the psk, so the host skips it and waits for the next announcement.
+4. Phone confirms name and match code, stores host static + topics, subscribes to them, answers ok. The pairing
+   topics are dropped.
 
-Limits on the public ntfy.sh server (rate limits, message size) make it unsuitable for large files. v1 caps app
-messages sent over a public relay at 256 KiB; self-hosted relays can raise it.
+Limits of the public ntfy.sh server: a daily message quota per IP (the number is not documented; the sandbox
+hit it during development), rate limits, 4 KB messages. One command costs roughly 4 to 8 relay messages; large
+files cost one per 2400 bytes. No size cap for relayed files is enforced yet. If the relay refuses the keeper's
+reply, the phone's status line says so; the host only sees no answer. A self-hosted ntfy removes the quota.

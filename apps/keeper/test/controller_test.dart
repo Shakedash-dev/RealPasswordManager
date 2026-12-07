@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rps_core/io.dart';
 import 'package:rps_core/rps_core.dart';
 import 'package:rps_keeper/keeper_controller.dart';
 
@@ -218,4 +219,28 @@ void main() {
       await c2.stop();
     },
   );
+
+  test('relay refusing replies is visible, and clears', () async {
+    final c = make(FakePlatform(dir.path), SoftwareVault());
+    await c.init();
+    final (host, cl) = await pairController(c, relay);
+    await cl.close();
+    var notified = 0;
+    c.addListener(() => notified++);
+    relay.failWith = (t) => t == host.k2h
+        ? RelayException('relay daily quota reached (limit reached)')
+        : null;
+    await expectLater(
+      host.connect().timeout(const Duration(milliseconds: 500)),
+      throwsA(anything),
+    );
+    expect(c.relayError, contains('daily quota'));
+    expect(notified, greaterThan(0));
+    relay.failWith = null;
+    final s = await host.connect();
+    await s.request(Op.ping, {});
+    expect(c.relayError, isNull);
+    await s.close();
+    await c.stop();
+  });
 }
