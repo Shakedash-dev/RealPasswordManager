@@ -8,22 +8,22 @@ import 'package:rps_core/rps_core.dart';
 
 import 'platform/platform.dart';
 
-const defaultPort = 7787;
+Relay _ntfy(String url) => NtfyRelay(url);
 
-/// Owns the [Keeper], its TCP listener and persistence. One per process.
+/// Owns the [Keeper], its relay listener and persistence. One per process.
 class KeeperController extends ChangeNotifier {
   final KeeperPlatform platform;
   final KeyVault vault;
   final KeeperUi ui;
-  final int port;
-  final Object bindAddress;
+
+  /// Builds the relay client for a URL (tests inject an in-memory relay).
+  final Relay Function(String url) relayFactory;
 
   KeeperController({
     required this.platform,
     required this.vault,
     required this.ui,
-    this.port = defaultPort,
-    this.bindAddress = '0.0.0.0',
+    this.relayFactory = _ntfy,
   });
 
   Keeper? _keeper;
@@ -31,11 +31,15 @@ class KeeperController extends ChangeNotifier {
   bool auditIntact = true;
   String? recoveryFingerprintText;
   Future<void> _auditWrite = Future.value();
-  KeeperServer? _server;
+  RelayKeeperListener? _listener;
+  Relay? _relay;
   String? _dir;
-  String? lanAddress;
+  String relayUrl = defaultRelay;
   Object? error;
-  bool get running => _server != null;
+  bool get running => _listener != null;
+
+  /// True once the relay subscription is up (requests can arrive).
+  bool get online => _listener?.online ?? false;
   Keeper get keeper => _keeper!;
   bool get ready => _keeper != null;
 
@@ -50,11 +54,16 @@ class KeeperController extends ChangeNotifier {
   File get _stateFile => File('$_dir/state.json');
   File get _keyFile => File('$_dir/keeper_key.bin');
   File get _auditFile => File('$_dir/audit.jsonl');
+  File get _relayFile => File('$_dir/relay.txt');
 
   Future<void> init() async {
     try {
       _dir = await platform.filesDir();
       final staticKey = await _loadOrCreateKey();
+      if (_relayFile.existsSync()) {
+        final r = _relayFile.readAsStringSync().trim();
+        if (r.isNotEmpty) relayUrl = r;
+      }
       final state = _loadState();
       if (_auditFile.existsSync()) {
         audit = AuditLog.fromJsonl(_auditFile.readAsStringSync());
@@ -150,50 +159,56 @@ class KeeperController extends ChangeNotifier {
   }
 
   Future<void> start() async {
-    if (_server != null) return;
-    _server = await KeeperServer.bind(keeper, address: bindAddress, port: port);
-    lanAddress = await _findLanAddress();
+    if (_listener != null) return;
+    final relay = relayFactory(relayUrl);
+    _relay = relay;
+    final l = RelayKeeperListener(
+      relay,
+      keeper,
+      onStatus: (_) => notifyListeners(),
+    );
+    _listener = l;
     error = null;
     await platform.startForegroundService(
-      'Listening on ${lanAddress ?? 'no network'}:${_server!.port}',
+      'Ready for requests from your computers',
     );
+    notifyListeners();
+    await l.start();
     notifyListeners();
   }
 
   Future<void> stop() async {
-    await _server?.close();
-    _server = null;
+    final l = _listener;
+    _listener = null;
+    await l?.stop();
+    final r = _relay;
+    _relay = null;
+    if (r is NtfyRelay) r.close();
     await platform.stopForegroundService();
     notifyListeners();
   }
 
-  int get boundPort => _server?.port ?? port;
-
-  /// Best guess at the address a computer on the same LAN should dial.
-  Future<String?> _findLanAddress() async {
-    try {
-      final ifs = await NetworkInterface.list(type: InternetAddressType.IPv4);
-      return pickLanAddress([
-        for (final i in ifs)
-          for (final a in i.addresses)
-            if (!a.isLoopback && !a.isLinkLocal) (i.name, a.address),
-      ]);
-    } catch (_) {
-      return null;
+  /// The user scanned the computer's QR or typed its code. Throws
+  /// [FormatException] for a malformed code.
+  Future<void> pairWithCode(String text) async {
+    final invite = PairInvite.parse(text, relay: relayUrl);
+    if (invite.relay != relayUrl) {
+      // A computer on a self-hosted relay: this phone follows it.
+      relayUrl = invite.relay;
+      _relayFile.writeAsStringSync(relayUrl);
+      if (running) {
+        await stop();
+        await start();
+      }
     }
-  }
-
-  Future<PairingOffer> startPairing() async {
-    lanAddress = await _findLanAddress() ?? lanAddress;
-    final o = keeper.startPairing(
-      address: '${lanAddress ?? '127.0.0.1'}:$boundPort',
-    );
+    if (!running) await start();
+    await _listener!.openInvite(invite);
     notifyListeners();
-    return o;
   }
 
   void cancelPairing() {
     keeper.cancelPairing();
+    _listener?.refresh();
     notifyListeners();
   }
 
@@ -222,23 +237,4 @@ class KeeperController extends ChangeNotifier {
 
   @visibleForTesting
   Uint8List get staticPub => keeper.staticKey.pub;
-}
-
-/// Picks the address a computer on the same network can reach. Wi-Fi first,
-/// then the phone's own hotspot (Samsung swlan0, ap0, ...), then USB/Ethernet
-/// tethering. Mobile data (rmnet, ccmni, ...) and VPN tunnels are never
-/// offered: a computer cannot reach them, and the QR would point nowhere.
-String? pickLanAddress(List<(String name, String address)> candidates) {
-  int? rank(String n) {
-    if (RegExp(r'^wlan\d').hasMatch(n)) return 0;
-    if (RegExp(r'^(swlan|ap|softap|wlan)').hasMatch(n)) return 1;
-    if (RegExp(r'^(eth|rndis|usb|ncm)').hasMatch(n)) return 2;
-    return null;
-  }
-
-  final ok = [
-    for (final c in candidates)
-      if (rank(c.$1) != null) c,
-  ]..sort((a, b) => rank(a.$1)!.compareTo(rank(b.$1)!));
-  return ok.isEmpty ? null : ok.first.$2;
 }

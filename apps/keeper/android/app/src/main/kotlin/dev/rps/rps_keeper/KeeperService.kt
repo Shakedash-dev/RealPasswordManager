@@ -15,8 +15,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 
 /**
- * Foreground service: keeps the process (and the Dart TCP listener in the
- * Application-owned engine) alive, and holds a Wi-Fi lock so the phone
+ * Foreground service: keeps the process (and the Dart relay subscription in the
+ * Application-owned engine) alive, and holds a Wi-Fi lock so the relay stream
  * answers promptly. UNVERIFIED: behaviour under Doze and OEM battery savers.
  */
 class KeeperService : Service() {

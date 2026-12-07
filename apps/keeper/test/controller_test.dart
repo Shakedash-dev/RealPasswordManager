@@ -3,11 +3,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rps_core/io.dart';
 import 'package:rps_core/rps_core.dart';
 import 'package:rps_keeper/keeper_controller.dart';
 
 import 'fakes.dart';
+import 'relay_host.dart';
 
 class _AutoUi implements KeeperUi {
   @override
@@ -20,15 +20,18 @@ class _AutoUi implements KeeperUi {
 
 void main() {
   late Directory dir;
-  setUp(() async => dir = await Directory.systemTemp.createTemp('keeper'));
+  late MemoryRelay relay;
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('keeper');
+    relay = MemoryRelay();
+  });
   tearDown(() => dir.delete(recursive: true));
 
   KeeperController make(FakePlatform p, SoftwareVault v) => KeeperController(
     platform: p,
     vault: v,
     ui: _AutoUi(),
-    port: 0,
-    bindAddress: '127.0.0.1',
+    relayFactory: (_) => relay,
   );
 
   test(
@@ -39,24 +42,16 @@ void main() {
       final c = make(p, vault);
       await c.init();
       expect(c.running, isTrue);
-      expect(p.serviceStatus, contains('Listening'));
+      expect(p.serviceStatus, contains('Ready'));
       final keyFile = File('${dir.path}/keeper_key.bin');
       expect(keyFile.existsSync(), isTrue);
       // Stored wrapped, not raw.
       expect(keyFile.readAsBytesSync(), isNot(c.keeper.staticKey.priv));
       final pub = Uint8List.fromList(c.staticPub);
 
-      // Pair a host + create an entry over real TCP.
-      final offer = await c.startPairing();
-      final q = PairingOffer.parseQr(offer.toQr());
-      final hk = await NoiseKeyPair.generate();
-      final (client, _) = await RpsClient.pair(
-        await connectTcp('127.0.0.1', c.boundPort),
-        hostKey: hk,
-        keeperPub: q.pub,
-        psk: q.psk,
-        hostName: 'lap',
-      );
+      // Pair a host + create an entry through the relay.
+      final (host, client) = await pairController(c, relay, name: 'lap');
+      expect(host.keeperPub, pub);
       final r = await client.request(Op.create, {
         'type': 'password',
         'label': 'G',
@@ -75,11 +70,8 @@ void main() {
       expect(c2.staticPub, pub);
       expect(c2.entries.single.label, 'G');
       expect(c2.hosts.single.name, 'lap');
-      final s = await RpsClient.connect(
-        await connectTcp('127.0.0.1', c2.boundPort),
-        hostKey: hk,
-        keeperPub: pub,
-      );
+      expect(c2.hosts.single.relayIn, host.h2k);
+      final s = await host.connect();
       final back = await s.request(Op.reveal, {
         'entry_id': r.json['entry_id'],
       }, body: r.body);
@@ -94,15 +86,7 @@ void main() {
     final vault = SoftwareVault();
     final c = make(p, vault);
     await c.init();
-    final offer = await c.startPairing();
-    final hk = await NoiseKeyPair.generate();
-    final (client, _) = await RpsClient.pair(
-      await connectTcp('127.0.0.1', c.boundPort),
-      hostKey: hk,
-      keeperPub: offer.keeperPub,
-      psk: offer.psk,
-      hostName: 'lap',
-    );
+    final (_, client) = await pairController(c, relay, name: 'lap');
     final r = await client.request(Op.create, {
       'type': 'password',
       'label': 'G',
@@ -133,15 +117,7 @@ void main() {
       final vault = SoftwareVault();
       final c = make(p, vault);
       await c.init();
-      final offer = await c.startPairing();
-      final hk = await NoiseKeyPair.generate();
-      final (client, _) = await RpsClient.pair(
-        await connectTcp('127.0.0.1', c.boundPort),
-        hostKey: hk,
-        keeperPub: offer.keeperPub,
-        psk: offer.psk,
-        hostName: 'lap',
-      );
+      final (_, client) = await pairController(c, relay, name: 'lap');
       await client.request(Op.create, {
         'type': 'password',
         'label': 'G',
@@ -189,32 +165,57 @@ void main() {
     await c.stop();
   });
 
-  group('pickLanAddress', () {
-    test('Wi-Fi beats mobile data', () {
-      expect(
-        pickLanAddress([
-          ('rmnet_data0', '10.56.1.2'),
-          ('wlan0', '192.168.1.5'),
-        ]),
-        '192.168.1.5',
-      );
-    });
-    test('hotspot is used when Wi-Fi is off, mobile data never', () {
-      expect(
-        pickLanAddress([
-          ('rmnet_data1', '10.1.2.3'),
-          ('swlan0', '192.168.43.1'),
-        ]),
-        '192.168.43.1',
-      );
-      expect(pickLanAddress([('rmnet_data0', '10.1.2.3')]), isNull);
-      expect(
-        pickLanAddress([('ccmni0', '10.1.2.3'), ('tun0', '10.8.0.2')]),
-        isNull,
-      );
-    });
-    test('USB tethering', () {
-      expect(pickLanAddress([('rndis0', '192.168.42.129')]), '192.168.42.129');
-    });
+  test('online once subscribed; bad code is a FormatException', () async {
+    final c = make(FakePlatform(dir.path), SoftwareVault());
+    await c.init();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(c.online, isTrue);
+    await expectLater(c.pairWithCode('not a code'), throwsFormatException);
+    await expectLater(
+      c.pairWithCode('rps2:${PairInvite.generate().code}@ftp://x'),
+      throwsFormatException,
+    );
+    await c.stop();
+    expect(c.online, isFalse);
   });
+
+  test(
+    'a QR naming another relay switches the phone to it, persisted',
+    () async {
+      final urls = <String>[];
+      final relays = <String, MemoryRelay>{};
+      KeeperController mk() => KeeperController(
+        platform: FakePlatform(dir.path),
+        vault: SoftwareVault(),
+        ui: _AutoUi(),
+        relayFactory: (u) {
+          urls.add(u);
+          return relays.putIfAbsent(u, MemoryRelay.new);
+        },
+      );
+      final c = mk();
+      await c.init();
+      expect(urls, [defaultRelay]);
+      final own = relays.putIfAbsent('https://relay.example', MemoryRelay.new);
+      final invite = PairInvite(
+        PairInvite.generate().code,
+        relay: 'https://relay.example',
+      );
+      final waiter = await InviteWaiter.open(own, invite);
+      await c.pairWithCode(invite.toQr());
+      expect(c.relayUrl, 'https://relay.example');
+      expect(urls.last, 'https://relay.example');
+      final pub = await waiter.keeperKeys.first.timeout(
+        const Duration(seconds: 5),
+      );
+      expect(pub, c.staticPub);
+      await waiter.close();
+      await c.stop();
+      final c2 = mk();
+      await c2.init();
+      expect(c2.relayUrl, 'https://relay.example');
+      expect(urls.last, 'https://relay.example');
+      await c2.stop();
+    },
+  );
 }

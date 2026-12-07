@@ -132,7 +132,7 @@ class HomeScreen extends StatelessWidget {
                   if (hosts.isEmpty)
                     const _Empty(
                       'No computer paired',
-                      'Tap Pair computer, then run rps pair --scan',
+                      'Run rps pair on your computer, then tap Pair computer and scan its QR',
                     ),
                   for (final h in hosts)
                     ListTile(
@@ -207,6 +207,7 @@ class _StatusPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final on = controller.running;
+    final online = controller.online;
     final t = Theme.of(context).textTheme;
     return Container(
       key: const Key('status'),
@@ -222,15 +223,21 @@ class _StatusPill extends StatelessWidget {
             height: 10,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: on ? const Color(0xFF6CF0A6) : const Color(0xFFFFB4B6),
+              color: !on
+                  ? const Color(0xFFFFB4B6)
+                  : online
+                  ? const Color(0xFF6CF0A6)
+                  : const Color(0xFFFFD27A),
             ),
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              on
-                  ? 'Listening on ${controller.lanAddress ?? 'no network'}:${controller.boundPort}'
-                  : 'Off. Computers cannot reach this phone.',
+              !on
+                  ? 'Off. Computers cannot reach this phone.'
+                  : online
+                  ? 'Online. Ready for your computers.'
+                  : 'Connecting to the relay...',
               style: t.bodyMedium?.copyWith(color: Colors.white),
             ),
           ),

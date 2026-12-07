@@ -43,7 +43,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Local network listener for a paired computer's password requests" />
+                android:value="Keeps an encrypted relay connection open for a paired computer's password requests" />
         </service>
         <meta-data
             android:name="flutterEmbedding"
