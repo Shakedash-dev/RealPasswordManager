@@ -6,6 +6,8 @@ import 'dart:io';
 
 import 'rps_core.dart';
 
+export 'src/ntfy.dart';
+
 /// Wraps a socket as a [FramedConnection].
 FramedConnection framedSocket(Socket s) {
   s.setOption(SocketOption.tcpNoDelay, true);

@@ -87,7 +87,18 @@ class TrustedHost {
   final Uint8List pub;
   String name;
   final DateTime pairedAt;
-  TrustedHost({required this.pub, required this.name, required this.pairedAt});
+
+  /// Relay topics for this host (host->keeper, keeper->host), chosen by the
+  /// host at pairing. Null for hosts paired over direct TCP.
+  final String? relayIn;
+  final String? relayOut;
+  TrustedHost({
+    required this.pub,
+    required this.name,
+    required this.pairedAt,
+    this.relayIn,
+    this.relayOut,
+  });
 
   String get pubHex => hexEncode(pub);
 
@@ -95,12 +106,16 @@ class TrustedHost {
     'pub': pubHex,
     'name': name,
     'paired_at': pairedAt.toUtc().toIso8601String(),
+    if (relayIn != null) 'relay_in': relayIn,
+    if (relayOut != null) 'relay_out': relayOut,
   };
 
   static TrustedHost fromJson(Map<String, dynamic> j) => TrustedHost(
     pub: hexDecode(j['pub'] as String),
     name: j['name'] as String,
     pairedAt: DateTime.parse(j['paired_at'] as String),
+    relayIn: j['relay_in'] as String?,
+    relayOut: j['relay_out'] as String?,
   );
 }
 

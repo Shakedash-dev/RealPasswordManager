@@ -13,5 +13,6 @@ export 'src/pair_code.dart';
 export 'src/protocol.dart';
 export 'src/recovery.dart';
 export 'src/registry.dart';
+export 'src/relay.dart';
 export 'src/totp.dart';
 export 'src/vault.dart';

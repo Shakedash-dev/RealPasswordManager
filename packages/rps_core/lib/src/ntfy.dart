@@ -1,0 +1,267 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'relay.dart';
+
+class RelayException implements Exception {
+  final String message;
+  RelayException(this.message);
+  @override
+  String toString() => 'RelayException: $message';
+}
+
+/// [Relay] over an ntfy server (https://ntfy.sh by default).
+///
+/// Publish: `POST {base}/{topic}` with `Cache: no` (the server keeps no copy)
+/// and `Firebase: no` (not forwarded to Google push). Subscribe: streaming
+/// `GET {base}/{t1,t2}/json`, one JSON object per line.
+class NtfyRelay implements Relay {
+  final Uri base;
+  final HttpClient _http;
+
+  /// No line (ntfy sends keepalives every ~45 s) for this long = dead stream.
+  final Duration idleTimeout;
+
+  NtfyRelay(
+    String url, {
+    HttpClient? client,
+    this.idleTimeout = const Duration(seconds: 100),
+  }) : base = Uri.parse(url.endsWith('/') ? url : '$url/'),
+       _http = client ?? HttpClient() {
+    _http.connectionTimeout = const Duration(seconds: 15);
+    _http.userAgent = 'rps/1';
+  }
+
+  Uri _u(String path) => base.resolve(path);
+
+  @override
+  Future<void> publish(String topic, String body) async {
+    for (var attempt = 0; ; attempt++) {
+      final req = await _http.postUrl(_u(topic));
+      req.headers
+        ..set('Cache', 'no')
+        ..set('Firebase', 'no')
+        ..contentType = ContentType('text', 'plain', charset: 'utf-8');
+      req.add(utf8.encode(body));
+      final resp = await req.close().timeout(const Duration(seconds: 20));
+      final text = await utf8.decoder.bind(resp).join();
+      if (resp.statusCode >= 200 && resp.statusCode < 300) return;
+      final why = _ntfyError(text);
+      if (why.contains('daily')) {
+        throw RelayException('relay daily quota reached ($why)');
+      }
+      if (resp.statusCode == 429 && attempt < 3) {
+        final wait = int.tryParse(resp.headers.value('retry-after') ?? '') ?? 2;
+        await Future<void>.delayed(Duration(seconds: wait.clamp(1, 20)));
+        continue;
+      }
+      throw RelayException(
+        'publish failed: HTTP ${resp.statusCode}${why.isEmpty ? '' : ' ($why)'}',
+      );
+    }
+  }
+
+  @override
+  RelaySubscription subscribe(List<String> topics) =>
+      _NtfySub(this, topics).._start();
+
+  void close() => _http.close(force: true);
+}
+
+String _ntfyError(String body) {
+  try {
+    final j = jsonDecode(body);
+    if (j is Map && j['error'] is String) return j['error'] as String;
+  } catch (_) {}
+  return '';
+}
+
+class _NtfySub implements RelaySubscription {
+  final NtfyRelay _r;
+  final List<String> topics;
+  final _ready = Completer<void>();
+  final _events = StreamController<RelayEvent>.broadcast();
+  HttpClientRequest? _req;
+  StreamSubscription<String>? _lines;
+  Timer? _idle;
+  bool _closed = false;
+
+  _NtfySub(this._r, this.topics);
+
+  @override
+  Future<void> get ready => _ready.future;
+  @override
+  Stream<RelayEvent> get events => _events.stream;
+
+  void _kick() {
+    _idle?.cancel();
+    _idle = Timer(_r.idleTimeout, () => _fail(RelayException('relay idle')));
+  }
+
+  Future<void> _start() async {
+    try {
+      final req = await _r._http.getUrl(_r._u('${topics.join(',')}/json'));
+      _req = req;
+      final resp = await req.close();
+      if (resp.statusCode != 200) {
+        await resp.drain<void>();
+        throw RelayException('subscribe failed: HTTP ${resp.statusCode}');
+      }
+      _kick();
+      _lines = resp
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(
+            _onLine,
+            onError: (Object e) => _fail(e),
+            onDone: () => _fail(RelayException('relay closed the stream')),
+          );
+    } catch (e) {
+      _fail(e);
+    }
+  }
+
+  void _onLine(String line) {
+    _kick();
+    if (line.trim().isEmpty) return;
+    final Object? j;
+    try {
+      j = jsonDecode(line);
+    } catch (_) {
+      return;
+    }
+    if (j is! Map) return;
+    switch (j['event']) {
+      case 'open':
+        if (!_ready.isCompleted) _ready.complete();
+      case 'message':
+        final t = j['topic'], m = j['message'];
+        if (t is String && m is String && !_events.isClosed) {
+          _events.add(RelayEvent(t, m));
+        }
+    }
+  }
+
+  void _fail(Object e) {
+    if (_closed) return;
+    if (!_ready.isCompleted) _ready.completeError(e);
+    if (!_events.isClosed) {
+      _events.addError(e);
+      _events.close();
+    }
+    close();
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _idle?.cancel();
+    // Cancelling the body stream closes the underlying connection.
+    await _lines?.cancel();
+    if (_lines == null) {
+      try {
+        _req?.abort();
+      } catch (_) {}
+    }
+    if (!_events.isClosed) await _events.close();
+    if (!_ready.isCompleted) {
+      _ready.completeError(RelayException('subscription closed'));
+      _ready.future.ignore();
+    }
+  }
+}
+
+/// Minimal ntfy-compatible server for tests and local development: no
+/// cache, 4096-byte message limit, optional rate limit. Not for production.
+class FakeNtfyServer {
+  final HttpServer _server;
+  final _subs = <(Set<String>, HttpResponse)>[];
+  int _id = 0;
+  int published = 0;
+  final int maxBody;
+
+  /// When set, every Nth publish gets a 429 with Retry-After: 1.
+  int? throttleEvery;
+
+  FakeNtfyServer._(this._server, this.maxBody) {
+    _server.listen(_handle);
+  }
+
+  static Future<FakeNtfyServer> start({int maxBody = 4096}) async =>
+      FakeNtfyServer._(await HttpServer.bind('127.0.0.1', 0), maxBody);
+
+  String get url => 'http://127.0.0.1:${_server.port}';
+
+  String _line(Map<String, Object?> m) =>
+      '${jsonEncode({'id': '${++_id}', 'time': DateTime.now().millisecondsSinceEpoch ~/ 1000, ...m})}\n';
+
+  Future<void> _handle(HttpRequest req) async {
+    final path = req.uri.path;
+    if (req.method == 'GET' && path.endsWith('/json')) {
+      final topics = path
+          .substring(1, path.length - 5)
+          .split(',')
+          .where((t) => t.isNotEmpty)
+          .toSet();
+      req.response
+        ..bufferOutput = false
+        ..headers.contentType = ContentType('application', 'x-ndjson');
+      final entry = (topics, req.response);
+      _subs.add(entry);
+      req.response.write(_line({'event': 'open', 'topic': topics.join(',')}));
+      await req.response.flush();
+      req.response.done.whenComplete(() => _subs.remove(entry)).ignore();
+      return;
+    }
+    if (req.method == 'POST' || req.method == 'PUT') {
+      final body = await utf8.decoder.bind(req).join();
+      if (throttleEvery != null && (published + 1) % throttleEvery! == 0) {
+        published++;
+        req.response
+          ..statusCode = 429
+          ..headers.set('Retry-After', '1');
+        await req.response.close();
+        return;
+      }
+      if (utf8.encode(body).length > maxBody) {
+        req.response.statusCode = 413;
+        await req.response.close();
+        return;
+      }
+      published++;
+      final topic = path.substring(1);
+      for (final (ts, resp) in _subs.toList()) {
+        if (ts.contains(topic)) {
+          try {
+            resp.write(
+              _line({'event': 'message', 'topic': topic, 'message': body}),
+            );
+            await resp.flush();
+          } catch (_) {}
+        }
+      }
+      req.response.write(_line({'event': 'message', 'topic': topic}));
+      await req.response.close();
+      return;
+    }
+    req.response.statusCode = 404;
+    await req.response.close();
+  }
+
+  /// Drops every open subscription (relay restart).
+  Future<void> dropSubscribers() async {
+    for (final (_, r) in _subs.toList()) {
+      try {
+        await r.close();
+      } catch (_) {}
+    }
+    _subs.clear();
+  }
+
+  Future<void> close() async {
+    await dropSubscribers();
+    await _server.close(force: true);
+  }
+}

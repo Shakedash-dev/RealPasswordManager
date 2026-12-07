@@ -12,6 +12,7 @@ import 'pair_code.dart';
 import 'protocol.dart';
 import 'recovery.dart';
 import 'registry.dart';
+import 'relay.dart';
 import 'totp.dart';
 import 'vault.dart';
 
@@ -129,6 +130,7 @@ class Keeper {
   final void Function(Object error, StackTrace stack)? onInternalError;
 
   PairingOffer? _offer;
+  final _hostListeners = <Future<void> Function()>[];
   final _lastPrompt = <String, DateTime>{};
   final _hostRates = <String, _HostRate>{};
   Future<void> _promptLock = Future.value();
@@ -163,11 +165,40 @@ class Keeper {
         pairCodeFromBytes(_random(10)),
       );
 
+  /// Relay pairing: the computer showed an invite (QR or typed code). The
+  /// psk comes from that code instead of from this phone. Replaces any
+  /// previous offer. Same TTL, attempt limit and confirmation.
+  Future<PairingOffer> acceptInvite(PairInvite invite) async =>
+      _offer = PairingOffer._(
+        staticKey.pub,
+        await invite.psk(),
+        invite.relay,
+        name,
+        now().add(pairingTtl),
+        invite.code,
+      );
+
   void cancelPairing() => _offer = null;
+
+  /// Called (and awaited) whenever the set of trusted hosts changes, before
+  /// the pairing result is sent. The relay listener uses it to subscribe to a
+  /// new host's topic before that host can send its first request.
+  void addHostsListener(Future<void> Function() f) => _hostListeners.add(f);
+  void removeHostsListener(Future<void> Function() f) =>
+      _hostListeners.remove(f);
+
+  Future<void> _hostsChanged() async {
+    for (final f in _hostListeners.toList()) {
+      try {
+        await f();
+      } catch (_) {}
+    }
+  }
 
   Future<void> removeHost(Uint8List pub) async {
     state.hosts.remove(hexEncode(pub));
     await _persist();
+    await _hostsChanged();
   }
 
   Future<void> _persist() async => onStateChanged?.call(state);
@@ -349,10 +380,16 @@ class Keeper {
     }
     final id = hello.json['id'];
     final hostName = hello.json['name'];
+    final relayArg = hello.json['relay'];
     if (hello.json['op'] != Op.pairHello ||
         hostName is! String ||
         hostName.isEmpty ||
-        hostName.length > _maxLabel) {
+        hostName.length > _maxLabel ||
+        (relayArg != null &&
+            (relayArg is! Map ||
+                !isRelayTopic(relayArg['h2k']) ||
+                !isRelayTopic(relayArg['k2h']) ||
+                relayArg['h2k'] == relayArg['k2h']))) {
       await ch.send(
         errorResponse(id, ErrorCode.badRequest, 'expected pair_hello').encode(),
       );
@@ -378,14 +415,23 @@ class Keeper {
       );
       return null;
     }
+    final relay = hello.json['relay'];
+    String? relayIn, relayOut;
+    if (relay is Map) {
+      relayIn = relay['h2k'] as String?;
+      relayOut = relay['k2h'] as String?;
+    }
     final host = TrustedHost(
       pub: r.remoteStatic,
       name: hostName,
       pairedAt: now(),
+      relayIn: relayIn,
+      relayOut: relayOut,
     );
     state.hosts[host.pubHex] = host;
     _audit('pair', 'approved', host: host);
     await _persist();
+    await _hostsChanged();
     await ch.send(
       okResponse(id, {'name': name, 'version': protocolVersion}).encode(),
     );

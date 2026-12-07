@@ -33,6 +33,7 @@ class RpsClient {
     required Uint8List psk,
     required String hostName,
     bool pskFromCode = false,
+    Map<String, dynamic>? helloExtra,
     Duration timeout = const Duration(minutes: 2),
     void Function(String code)? onMatchCode,
   }) async {
@@ -48,7 +49,7 @@ class RpsClient {
     try {
       final r = await c.request(
         Op.pairHello,
-        {'name': hostName},
+        {'name': hostName, ...?helloExtra},
         timeout: timeout,
         onMatchCode: onMatchCode,
       );
