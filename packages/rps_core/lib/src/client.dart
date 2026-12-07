@@ -18,9 +18,15 @@ class RpsClient {
     FramedConnection conn, {
     required NoiseKeyPair hostKey,
     required Uint8List keeperPub,
+    Duration timeout = const Duration(seconds: 15),
   }) async {
     return RpsClient(
-      await clientHandshake(conn, hostKey: hostKey, keeperPub: keeperPub),
+      await clientHandshake(
+        conn,
+        hostKey: hostKey,
+        keeperPub: keeperPub,
+        timeout: timeout,
+      ),
     );
   }
 

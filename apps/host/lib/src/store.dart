@@ -57,24 +57,47 @@ class IndexEntry {
 class KeeperInfo {
   final String name;
   final Uint8List pub;
-  final String address;
-  KeeperInfo(this.name, this.pub, this.address);
+
+  /// Relay URL and this host's topics (host->keeper, keeper->host).
+  final String? relay;
+  final String? h2k;
+  final String? k2h;
+
+  /// Legacy direct-TCP address (paired before the relay transport).
+  final String? address;
+
+  KeeperInfo(
+    this.name,
+    this.pub, {
+    this.relay,
+    this.h2k,
+    this.k2h,
+    this.address,
+  });
+
+  bool get viaRelay => relay != null && h2k != null && k2h != null;
 
   Map<String, dynamic> toJson() => {
     'name': name,
     'pub': hexEncode(pub),
-    'addr': address,
+    if (relay != null) 'relay': relay,
+    if (h2k != null) 'h2k': h2k,
+    if (k2h != null) 'k2h': k2h,
+    if (address != null) 'addr': address,
   };
   static KeeperInfo fromJson(Map<String, dynamic> j) => KeeperInfo(
     j['name'] as String,
     hexDecode(j['pub'] as String),
-    j['addr'] as String,
+    relay: j['relay'] as String?,
+    h2k: j['h2k'] as String?,
+    k2h: j['k2h'] as String?,
+    address: j['addr'] as String?,
   );
 }
 
 /// `$RPS_HOME` (default `~/.local/share/rps`):
 ///   host.json    host Noise static key + name   (0600)
-///   keeper.json  paired keeper pub + address     (0600)
+///   keeper.json  paired keeper pub + relay topics (0600)
 ///   index.json   labels/types/urls, no secrets   (0600)
 ///   `blobs/<id>.rpsblob`                          (0600)
 class HostStore {

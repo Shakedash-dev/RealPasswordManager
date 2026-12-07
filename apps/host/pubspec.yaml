@@ -8,6 +8,7 @@ environment:
 
 dependencies:
   args: ^2.6.0
+  qr: ^4.0.1
   rps_core:
     path: ../../packages/rps_core
 

@@ -1,5 +1,6 @@
 // End-to-end: the real compiled `rps` binary <-> an in-process keeper
-// (rps_core Keeper + SoftwareVault) over TCP on localhost.
+// (rps_core Keeper + SoftwareVault) through a local ntfy-compatible relay,
+// using the same HTTP relay client as production.
 @Timeout(Duration(minutes: 5))
 library;
 
@@ -37,7 +38,9 @@ String _mode(String path) =>
 
 void main() {
   late Keeper keeper;
-  late KeeperServer server;
+  late FakeNtfyServer relayServer;
+  late NtfyRelay keeperRelay;
+  late RelayKeeperListener listener;
   late SoftwareVault vault;
   late _Ui ui;
   late String home;
@@ -67,10 +70,20 @@ void main() {
       vault: vault,
       ui: ui,
     );
-    server = await KeeperServer.bind(keeper, address: '127.0.0.1');
+    relayServer = await FakeNtfyServer.start();
+    keeperRelay = NtfyRelay(relayServer.url);
+    listener = RelayKeeperListener(keeperRelay, keeper);
+    await listener.start();
     home = (await tmp.createTemp('home')).path;
   });
-  tearDown(() => server.close());
+  tearDown(() async {
+    await listener.stop();
+    keeperRelay.close();
+    await relayServer.close();
+  });
+
+  /// The phone going away (app killed / offline).
+  Future<void> keeperDown() => listener.stop();
 
   Future<ProcessResult> rps(
     List<String> args, {
@@ -84,7 +97,10 @@ void main() {
       args,
       environment: {
         'RPS_HOME': rpsHome ?? home,
+        'RPS_RELAY': relayServer.url,
+        'RPS_HANDSHAKE_MS': '1500',
         'PATH': [?extraPath, '/usr/bin', '/bin'].join(':'),
+        'NO_COLOR': '1',
       },
     );
     if (stdinBytes != null) p.stdin.add(stdinBytes);
@@ -98,13 +114,50 @@ void main() {
 
   String out(ProcessResult r) => utf8.decode(r.stdout as List<int>);
 
-  Future<void> pair({String? rpsHome}) async {
-    final offer = keeper.startPairing(address: '127.0.0.1:${server.port}');
-    final r = await rps(
-      ['pair', '--name', 'test-laptop', '-'],
-      stdinText: offer.toQr(),
-      rpsHome: rpsHome,
+  /// Runs `rps pair`, reads the code it prints, and lets the in-process
+  /// keeper "scan" it, as the phone app does.
+  Future<ProcessResult> pairRun({
+    String? rpsHome,
+    String name = 'test-laptop',
+    String? Function(String code)? scanned,
+  }) async {
+    final p = await Process.start(
+      rpsExe,
+      ['pair', '--name', name],
+      environment: {
+        'RPS_HOME': rpsHome ?? home,
+        'RPS_RELAY': relayServer.url,
+        'PATH': '/usr/bin:/bin',
+        'NO_COLOR': '1',
+      },
     );
+    await p.stdin.close();
+    final outBuf = StringBuffer();
+    final err = p.stderr.transform(utf8.decoder).join();
+    var opened = false;
+    await for (final line
+        in p.stdout.transform(utf8.decoder).transform(const LineSplitter())) {
+      outBuf.writeln(line);
+      final m = RegExp(r'code instead:\s+([A-Z2-7-]{19})').firstMatch(line);
+      if (m != null && !opened) {
+        opened = true;
+        final code = scanned == null ? m.group(1)! : scanned(m.group(1)!);
+        if (code != null) {
+          await listener.openInvite(PairInvite(code, relay: relayServer.url));
+        }
+      }
+    }
+    final code = await p.exitCode;
+    return ProcessResult(
+      p.pid,
+      code,
+      utf8.encode(outBuf.toString()),
+      await err,
+    );
+  }
+
+  Future<void> pair({String? rpsHome}) async {
+    final r = await pairRun(rpsHome: rpsHome);
     expect(r.exitCode, 0, reason: '${r.stderr}');
   }
 
@@ -276,17 +329,82 @@ void main() {
     var r = await rps(['ping']);
     expect(r.exitCode, 4);
     await pair();
-    // Another host that only copied keeper.json (no pairing) is dropped.
+    // Another host that only copied keeper.json (no pairing) gets no answer:
+    // the keeper drops unknown host keys before replying.
     final other = (await tmp.createTemp('other')).path;
     File('$home/keeper.json').copySync('$other/keeper.json');
     r = await rps(['ping'], rpsHome: other);
-    expect(r.exitCode, 5);
-    expect(r.stderr, contains('closed the connection'));
+    expect(r.exitCode, 1);
+    expect(r.stderr, contains('did not answer'));
+    expect(ui.confirms, hasLength(1)); // only the pairing
     // Keeper down.
-    await server.close();
+    await keeperDown();
     r = await rps(['ping']);
-    expect(r.exitCode, 5);
-    expect(r.stderr, contains('cannot reach'));
+    expect(r.exitCode, 1);
+    expect(r.stderr, contains('did not answer'));
+  });
+
+  test(
+    'pair: QR in the terminal, code works, keeper.json holds topics',
+    () async {
+      final r = await pairRun();
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final o = utf8.decode(r.stdout as List<int>);
+      expect(o, contains('█'));
+      expect(o, contains('Paired with Pixel'));
+      final k = jsonDecode(File('$home/keeper.json').readAsStringSync());
+      expect(k['relay'], relayServer.url);
+      expect(k['h2k'], matches(RegExp(r'^rps-[a-z2-7]{26}$')));
+      expect(keeper.state.hosts.values.single.relayIn, k['h2k']);
+      expect(r.stderr, contains('Confirm "test-laptop" on the phone'));
+    },
+  );
+
+  test('pair: phone with a different code never pairs', () async {
+    final p = Process.start(
+      rpsExe,
+      ['pair'],
+      environment: {
+        'RPS_HOME': home,
+        'RPS_RELAY': relayServer.url,
+        'PATH': '/usr/bin:/bin',
+        'NO_COLOR': '1',
+      },
+    );
+    final proc = await p;
+    await proc.stdin.close();
+    // Phone scans some other code.
+    await listener.openInvite(
+      PairInvite('AAAAAAAAAAAAAAAA', relay: relayServer.url),
+    );
+    await Future<void>.delayed(const Duration(seconds: 2));
+    proc.kill();
+    await proc.exitCode;
+    expect(keeper.state.hosts, isEmpty);
+    expect(ui.confirms, isEmpty);
+  });
+
+  test('pair: declined on the phone', () async {
+    ui.confirmAnswer = false;
+    final r = await pairRun();
+    expect(r.exitCode, 3);
+    expect(keeper.state.hosts, isEmpty);
+    expect(File('$home/keeper.json').existsSync(), isFalse);
+  });
+
+  test('old direct-Wi-Fi pairing asks to re-pair', () async {
+    File('$home/keeper.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode({
+          'name': 'Pixel',
+          'pub': '00' * 32,
+          'addr': '10.0.0.1:7787',
+        }),
+      );
+    final r = await rps(['ping']);
+    expect(r.exitCode, 4);
+    expect(r.stderr, contains('Run `rps pair` again'));
   });
 
   test('stolen host store without phone approval yields nothing', () async {
@@ -303,109 +421,6 @@ void main() {
     expect(vault.prompts.last.label, 'Bank');
   });
 
-  test('pair ADDR CODE: typed fallback pairs and works after', () async {
-    final offer = keeper.startPairing(address: '127.0.0.1:${server.port}');
-    final r = await rps([
-      'pair',
-      '--name',
-      'typed',
-      '127.0.0.1:${server.port}',
-      formatPairCode(offer.code).toLowerCase(),
-    ]);
-    expect(r.exitCode, 0, reason: '${r.stderr}');
-    expect(ui.confirms.single.label, 'typed');
-    expect(r.stderr, contains('Confirm "typed" on the phone'));
-    expect(out(await rps(['ping'])), contains('Pixel'));
-  });
-
-  test('pair with no args asks for address and code', () async {
-    final offer = keeper.startPairing(address: '127.0.0.1:${server.port}');
-    final r = await rps([
-      'pair',
-      '--name',
-      'asked',
-    ], stdinText: '127.0.0.1:${server.port}\n${offer.code}\n');
-    expect(r.exitCode, 0, reason: '${r.stderr}');
-    expect(r.stderr, contains('Phone address: '));
-    expect(r.stderr, contains('Code: '));
-    expect(ui.confirms.single.label, 'asked');
-  });
-
-  test('pair with a wrong code fails cleanly, no prompt', () async {
-    final offer = keeper.startPairing(address: '127.0.0.1:${server.port}');
-    final wrong = offer.code == 'A' * 16 ? 'B' * 16 : 'A' * 16;
-    final r = await rps(['pair', '127.0.0.1:${server.port}', wrong]);
-    expect(r.exitCode, 1);
-    expect(r.stderr, contains('pairing failed'));
-    expect(ui.confirms, isEmpty);
-  });
-
-  test('pair with a malformed code is a usage error', () async {
-    final r = await rps(['pair', '127.0.0.1:${server.port}', 'ABCD']);
-    expect(r.exitCode, 64);
-    expect(r.stderr, contains('16 letters'));
-  });
-
-  test('pair by code with no offer open on the phone', () async {
-    final r = await rps(['pair', '127.0.0.1:${server.port}', 'A' * 16]);
-    expect(r.exitCode, 1);
-    expect(r.stderr, contains('no pairing code open'));
-  });
-
-  test('pair --scan without zbarcam explains the fallback', () async {
-    final r = await rps(['pair', '--scan']);
-    expect(r.exitCode, 1);
-    expect(r.stderr, contains('zbarcam not found'));
-    expect(r.stderr, contains('rps pair --image'));
-  });
-
-  Future<String> fakeBin(String name, String script) async {
-    final dir = (await tmp.createTemp('bin')).path;
-    final f = File('$dir/$name')..writeAsStringSync('#!/bin/sh\n$script\n');
-    await Process.run('chmod', ['+x', f.path]);
-    return dir;
-  }
-
-  test('pair --scan: zbarcam segfault gives a clear fallback', () async {
-    final bin = await fakeBin(
-      'zbarcam',
-      'echo "WARNING: something about v4l" >&2; kill -SEGV \$\$',
-    );
-    final r = await rps(['pair', '--scan'], extraPath: bin);
-    expect(r.exitCode, 1);
-    expect(r.stderr, contains('zbarcam crashed (signal 11)'));
-    expect(r.stderr, contains('v4l'));
-    expect(r.stderr, contains('rps pair --image'));
-  });
-
-  test('pair --image reads the QR with zbarimg and pairs', () async {
-    final offer = keeper.startPairing(address: '127.0.0.1:${server.port}');
-    final qr = File('${(await tmp.createTemp('q')).path}/qr.txt')
-      ..writeAsStringSync(offer.toQr());
-    // Fake zbarimg prints the QR text whatever the image holds.
-    final bin = await fakeBin('zbarimg', 'cat "${qr.path}"');
-    final photo = File('${(await tmp.createTemp('p')).path}/photo.jpg')
-      ..writeAsStringSync('x');
-    final r = await rps([
-      'pair',
-      '--name',
-      'cam-laptop',
-      '--image',
-      photo.path,
-    ], extraPath: bin);
-    expect(r.exitCode, 0, reason: '${r.stderr}');
-    expect(ui.confirms.single.label, 'cam-laptop');
-  });
-
-  test('pair --image with no QR in the photo', () async {
-    final bin = await fakeBin('zbarimg', 'exit 4');
-    final photo = File('${(await tmp.createTemp('p')).path}/photo.jpg')
-      ..writeAsStringSync('x');
-    final r = await rps(['pair', '--image', photo.path], extraPath: bin);
-    expect(r.exitCode, 1);
-    expect(r.stderr, contains('no QR code found'));
-  });
-
   test(
     'recover: offline key decrypts wrapped entries without the phone',
     () async {
@@ -419,7 +434,7 @@ void main() {
         ['add', 'img', '-t', 'file', '--stdin'],
         stdinBytes: [0, 1, 2, 255],
       );
-      await server.close(); // phone gone
+      await keeperDown(); // phone gone
       final keyFile = File('${tmp.path}/rk.txt')
         ..writeAsStringSync(await encodeRecoveryKey(rk.sk));
       final outDir =

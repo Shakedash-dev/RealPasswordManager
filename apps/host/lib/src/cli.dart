@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:args/args.dart';
+import 'package:qr/qr.dart';
 import 'package:rps_core/io.dart';
 import 'package:rps_core/rps_core.dart';
 
@@ -34,15 +35,10 @@ class _Usage implements Exception {
 ArgParser _parser() {
   final p = ArgParser()
     ..addFlag('help', abbr: 'h', negatable: false)
-    ..addOption('addr', help: 'Keeper address host:port (overrides saved one)');
+    ..addOption('relay', help: 'Relay URL (default https://ntfy.sh)')
+    ..addOption('addr', hide: true, help: 'Direct TCP host:port (development)');
   p.addCommand('pair')
     ..addOption('name', help: 'Name the phone shows for this computer')
-    ..addFlag(
-      'scan',
-      negatable: false,
-      help: 'Scan the QR with the webcam (zbarcam)',
-    )
-    ..addOption('image', help: 'Read the QR from a photo (zbarimg)')
     ..addFlag('help', abbr: 'h', negatable: false);
   p.addCommand('ping');
   p.addCommand('ls').addFlag('json', negatable: false);
@@ -86,9 +82,7 @@ ArgParser _parser() {
         negatable: false,
         help: 'Also drop the local copy if the phone no longer knows it',
       );
-  p
-      .addCommand('keeper')
-      .addOption('set-addr', help: 'Update the saved keeper address');
+  p.addCommand('keeper');
   p.addCommand('recover')
     ..addOption('key-file', help: 'File holding the recovery key text')
     ..addOption('out', help: 'Directory to write decrypted entries into');
@@ -98,12 +92,9 @@ ArgParser _parser() {
 const _usage = '''
 rps - secrets stay encrypted on this computer; your phone decrypts one at a time.
 
-Usage: rps [--addr host:port] <command> [options]
+Usage: rps [--relay URL] <command> [options]
 
-  pair --scan          Pair with the phone by scanning its QR with the webcam (needs zbarcam)
-  pair --image FILE    ...or read the QR from a photo (needs zbarimg)
-  pair [ADDR CODE]     ...or type the address and code the phone shows (asks if omitted)
-  pair -               ...or pipe the QR text in
+  pair [--name N]      Show a QR code; scan it with RPS Keeper on the phone (once)
   ping                 Check the phone is reachable
   ls [--json]          List labels (never secrets)
   add <label>          Store a secret (prompted, --stdin, --file F or --on-phone)
@@ -113,11 +104,14 @@ Usage: rps [--addr host:port] <command> [options]
   show <label>         Display the secret on the phone only
   totp <label>         Get the current code (the seed never leaves the phone) [--clip]
   rm <label>           Delete on the phone (confirm there) and locally
-  keeper --set-addr A  Update the phone's address
+  keeper               Show the paired phone and relay
   recover --out DIR    Phone lost: decrypt every entry with the offline recovery key
                          (--key-file F, or type it when asked). No phone needed.
 
-Environment: RPS_HOME (store dir), RPS_KEEPER_ADDR (address override)
+Phone and computer talk through an untrusted relay (end-to-end encrypted),
+so they do not need to be on the same network.
+
+Environment: RPS_HOME (store dir), RPS_RELAY (relay URL)
 ''';
 
 /// Entry point. Returns the process exit code.
@@ -139,7 +133,13 @@ Future<int> runRps(
     return cmd == null && a['help'] != true ? Exit.usage : Exit.ok;
   }
   final store = HostStore.fromEnv(env);
-  final addrOverride = (a['addr'] as String?) ?? env['RPS_KEEPER_ADDR'];
+  final addrOverride = _Net(
+    addr: (a['addr'] as String?) ?? env['RPS_KEEPER_ADDR'],
+    relay: (a['relay'] as String?) ?? env['RPS_RELAY'],
+    handshake: Duration(
+      milliseconds: int.tryParse(env['RPS_HANDSHAKE_MS'] ?? '') ?? 15000,
+    ),
+  );
   try {
     switch (cmd.name) {
       case 'pair':
@@ -193,11 +193,12 @@ Future<int> runRps(
     return Exit.error;
   } on SocketException catch (e) {
     stderr.writeln(
-      'rps: cannot reach the phone (${e.message}). Is the RPS app '
-      'running and on the same Wi-Fi? Some office and guest networks stop '
-      'devices reaching each other: the phone\'s hotspot avoids that. '
-      'Use --addr if the phone\'s address changed.',
+      'rps: no connection (${e.message}). Check this computer\'s internet '
+      'connection.',
     );
+    return Exit.network;
+  } on RelayException catch (e) {
+    stderr.writeln('rps: relay: ${e.message}');
     return Exit.network;
   } on FramingException {
     stderr.writeln(
@@ -235,33 +236,91 @@ String? _arg(ArgResults c, String what) {
 String _need(ArgResults c, String what) =>
     _arg(c, what) ?? (throw _Usage('missing $what'));
 
+/// How to reach the keeper: relay by default, direct TCP for development.
+class _Net {
+  final String? addr;
+  final String? relay;
+
+  /// How long to wait for the phone's handshake reply, per attempt.
+  final Duration handshake;
+  const _Net({
+    this.addr,
+    this.relay,
+    this.handshake = const Duration(seconds: 15),
+  });
+}
+
 Future<int> _withKeeper(
   HostStore store,
-  String? addrOverride,
+  _Net net,
   Future<int> Function(RpsClient, KeeperInfo) f,
 ) async {
   final k = store.keeper;
-  if (k == null) {
+  if (k == null || (!k.viaRelay && k.address == null && net.addr == null)) {
     stderr.writeln(
-      'rps: not paired. Run `rps pair` with the code from the phone.',
+      'rps: not paired. Run `rps pair` and scan the QR with the phone.',
+    );
+    return Exit.notPaired;
+  }
+  if (!k.viaRelay && net.addr == null) {
+    stderr.writeln(
+      'rps: this pairing is from an older version (direct Wi-Fi). '
+      'Run `rps pair` again to switch to the relay.',
     );
     return Exit.notPaired;
   }
   final (hostKey, _) = await store.hostIdentity();
-  final (h, p) = parseAddress(addrOverride ?? k.address);
-  final c = await RpsClient.connect(
-    await connectTcp(h, p),
-    hostKey: hostKey,
-    keeperPub: k.pub,
-  );
+  final RpsClient c;
+  NtfyRelay? relay;
+  if (net.addr != null) {
+    final (h, p) = parseAddress(net.addr!);
+    c = await RpsClient.connect(
+      await connectTcp(h, p),
+      hostKey: hostKey,
+      keeperPub: k.pub,
+    );
+  } else {
+    relay = NtfyRelay(net.relay ?? k.relay!);
+    c = await _connectRelay(relay, k, hostKey, net.handshake);
+  }
   try {
     return await f(c, k);
   } finally {
     await c.close();
+    relay?.close();
   }
 }
 
-Future<int> _pair(HostStore store, ArgResults c, String? addrOverride) async {
+/// One retry with a fresh session: the public relay keeps no copies, so a
+/// message sent while the phone was reconnecting is simply gone.
+Future<RpsClient> _connectRelay(
+  NtfyRelay relay,
+  KeeperInfo k,
+  NoiseKeyPair hostKey,
+  Duration handshake,
+) async {
+  for (var attempt = 0; ; attempt++) {
+    try {
+      return await RpsClient.connect(
+        await relayConnect(relay, outTopic: k.h2k!, inTopic: k.k2h!),
+        hostKey: hostKey,
+        keeperPub: k.pub,
+        timeout: handshake,
+      );
+    } on TimeoutException {
+      if (attempt >= 1) {
+        throw _Fail(
+          'the phone did not answer. Is RPS Keeper running and online? '
+          '(It needs internet access; any network works.)',
+        );
+      }
+    } on FramingException {
+      if (attempt >= 1) rethrow;
+    }
+  }
+}
+
+Future<int> _pair(HostStore store, ArgResults c, _Net net) async {
   final (hostKey, savedName) = await store.hostIdentity(
     defaultName: c['name'] as String?,
   );
@@ -270,99 +329,123 @@ Future<int> _pair(HostStore store, ArgResults c, String? addrOverride) async {
     name = c['name'] as String;
     await store.setHostName(name);
   }
-  final rest = c.rest;
-  final manual =
-      c['image'] == null &&
-      c['scan'] != true &&
-      (rest.isEmpty || rest.length == 2);
-  if (manual) return _pairManual(store, rest, addrOverride, hostKey, name);
+  if (c.rest.isNotEmpty) {
+    throw _Usage(
+      'pairing changed: run `rps pair` and scan the QR it shows with the phone',
+    );
+  }
+  final relayUrl = net.relay ?? defaultRelay;
+  final relay = NtfyRelay(relayUrl);
+  final invite = PairInvite.generate(relay: relayUrl);
+  final waiter = await InviteWaiter.open(relay, invite);
+  try {
+    stdout.writeln(terminalQr(invite.toQr()));
+    stdout.writeln(
+      'On the phone: RPS Keeper > Pair computer, and scan this.\n'
+      'No camera? Type the code instead:  ${bold(formatPairCode(invite.code))}',
+    );
+    if (relayUrl != defaultRelay) stdout.writeln('Relay: $relayUrl');
+    stdout.writeln(dim('Works once, for 2 minutes. Waiting for the phone...'));
+    await stdout.flush();
 
-  var code = c['image'] != null
-      ? await scanQrImage(c['image'] as String)
-      : c['scan'] == true
-      ? await scanQr()
-      : _need(c, 'pairing code');
-  if (code == '-') code = await utf8.decoder.bind(stdin).join();
-  final q = PairingOffer.parseQr(code.trim());
-  final addr = addrOverride ?? q.addr;
-  final (h, p) = parseAddress(addr);
-  final (client, r) = await RpsClient.pair(
-    await connectTcp(h, p),
-    hostKey: hostKey,
-    keeperPub: q.pub,
-    psk: q.psk,
-    hostName: name,
-    onMatchCode: (code) => waitingFor('Confirm "$name" on ${q.name}', code),
-  );
-  await client.close();
-  store.keeper = KeeperInfo('${r.json['name'] ?? q.name}', q.pub, addr);
-  stdout.writeln('Paired with ${r.json['name'] ?? q.name}.');
-  return Exit.ok;
+    final h2k = randomRelayTopic(), k2h = randomRelayTopic();
+    final keys = StreamIterator(waiter.keeperKeys);
+    final deadline = DateTime.now().add(pairingTtl);
+    while (true) {
+      final left = deadline.difference(DateTime.now());
+      if (left.isNegative ||
+          !await keys.moveNext().timeout(left, onTimeout: () => false)) {
+        throw _Fail('no phone scanned the code within 2 minutes.');
+      }
+      final pub = keys.current;
+      try {
+        final (client, r) = await RpsClient.pair(
+          await relayConnect(
+            relay,
+            outTopic: waiter.outTopic,
+            inTopic: waiter.inTopic,
+          ),
+          hostKey: hostKey,
+          keeperPub: pub,
+          psk: await invite.psk(),
+          hostName: name,
+          helloExtra: {
+            'relay': {'h2k': h2k, 'k2h': k2h},
+          },
+          onMatchCode: (m) => waitingFor('Confirm "$name" on the phone', m),
+        );
+        await client.close();
+        final keeperName = '${r.json['name'] ?? 'phone'}';
+        store.keeper = KeeperInfo(
+          keeperName,
+          pub,
+          relay: relayUrl,
+          h2k: h2k,
+          k2h: k2h,
+        );
+        stdout.writeln('Paired with $keeperName.');
+        return Exit.ok;
+      } on RpsError {
+        rethrow; // declined on the phone
+      } catch (_) {
+        // Not our phone (wrong key or a stray message): keep waiting.
+      }
+    }
+  } finally {
+    await waiter.close();
+    relay.close();
+  }
 }
 
-/// Typed fallback: the address and 16-character code shown on the phone.
-Future<int> _pairManual(
-  HostStore store,
-  List<String> rest,
-  String? addrOverride,
-  NoiseKeyPair hostKey,
-  String name,
-) async {
-  String ask(String q) {
-    stderr.write(q);
-    final l = stdin.readLineSync(encoding: utf8)?.trim() ?? '';
-    if (l.isEmpty) throw _Usage('nothing entered');
-    return l;
+/// QR for the terminal, two modules per character row. Forces black on
+/// white with ANSI colours so it scans on dark and light themes.
+String terminalQr(String data) {
+  final q = QrCode(
+    payload: QrPayload.fromString(data),
+    errorCorrectLevel: QrErrorCorrectLevel.medium,
+  );
+  final img = QrImage(q);
+  final n = img.moduleCount;
+  const pad = 2;
+  bool dark(int y, int x) =>
+      y >= 0 && x >= 0 && y < n && x < n && img.isDark(y, x);
+  final color =
+      stdout.hasTerminal &&
+      stdout.supportsAnsiEscapes &&
+      !Platform.environment.containsKey('NO_COLOR');
+  final sb = StringBuffer();
+  for (var y = -pad; y < n + pad; y += 2) {
+    if (color) sb.write('\x1b[30;47m');
+    for (var x = -pad; x < n + pad; x++) {
+      final t = dark(y, x), b = dark(y + 1, x);
+      if (color) {
+        sb.write(
+          t && b
+              ? '█'
+              : t
+              ? '▀'
+              : b
+              ? '▄'
+              : ' ',
+        );
+      } else {
+        // No colours: assume light text on a dark background, so draw the
+        // light modules.
+        sb.write(
+          !t && !b
+              ? '█'
+              : !t
+              ? '▀'
+              : !b
+              ? '▄'
+              : ' ',
+        );
+      }
+    }
+    if (color) sb.write('\x1b[0m');
+    sb.writeln();
   }
-
-  if (rest.isEmpty) {
-    stderr.writeln('On the phone: Pair computer > "No camera? Type it in".');
-  }
-  final addr =
-      addrOverride ?? (rest.isEmpty ? ask('Phone address: ') : rest[0]);
-  final rawCode = rest.isEmpty ? ask('Code: ') : rest[1];
-  final String code;
-  try {
-    code = normalizePairCode(rawCode);
-  } on FormatException catch (e) {
-    throw _Usage(e.message);
-  }
-  final (h, p) = parseAddress(addr);
-  final conn = await connectTcp(h, p);
-  final Uint8List pub;
-  try {
-    pub = await fetchKeeperPub(conn);
-  } on SocketException {
-    rethrow;
-  } catch (_) {
-    throw _Fail(
-      'the phone has no pairing code open. Tap "Pair computer" on the phone, '
-      'then run this again.',
-    );
-  }
-  final (
-    client,
-    r,
-  ) = await RpsClient.pair(
-    await connectTcp(h, p),
-    hostKey: hostKey,
-    keeperPub: pub,
-    psk: await pairCodePsk(code),
-    pskFromCode: true,
-    hostName: name,
-    onMatchCode: (m) => waitingFor('Confirm "$name" on the phone', m),
-  ).catchError((Object e) {
-    if (e is RpsError) throw e;
-    throw _Fail(
-      'pairing failed. Check the code (it works once and expires in 2 minutes) '
-      'and tap "New code" on the phone to try again.',
-    );
-  });
-  await client.close();
-  final keeperName = '${r.json['name'] ?? 'phone'}';
-  store.keeper = KeeperInfo(keeperName, pub, addr);
-  stdout.writeln('Paired with $keeperName.');
-  return Exit.ok;
+  return sb.toString();
 }
 
 int _ls(HostStore store, ArgResults c) {
@@ -424,7 +507,7 @@ Future<Uint8List?> _readSecret(ArgResults c, SecretType type) async {
   return Uint8List.fromList(utf8.encode(s1));
 }
 
-Future<int> _add(HostStore store, ArgResults c, String? addrOverride) async {
+Future<int> _add(HostStore store, ArgResults c, _Net addrOverride) async {
   final label = _need(c, 'label');
   final type = typeFromWire(c['type']);
   if (store.index.any((e) => e.label.toLowerCase() == label.toLowerCase())) {
@@ -474,7 +557,7 @@ Future<int> _add(HostStore store, ArgResults c, String? addrOverride) async {
   });
 }
 
-Future<int> _get(HostStore store, ArgResults c, String? addrOverride) async {
+Future<int> _get(HostStore store, ArgResults c, _Net addrOverride) async {
   final e = store.resolve(_need(c, 'label'));
   final sinks = ['stdout', 'clip', 'type'].where((s) => c[s] == true).toList();
   if (c['out'] != null) sinks.add('out');
@@ -533,7 +616,7 @@ Future<int> _get(HostStore store, ArgResults c, String? addrOverride) async {
   });
 }
 
-Future<int> _show(HostStore store, ArgResults c, String? addrOverride) async {
+Future<int> _show(HostStore store, ArgResults c, _Net addrOverride) async {
   final e = store.resolve(_need(c, 'label'));
   final blob = store.readBlob(e.id);
   return _withKeeper(store, addrOverride, (client, k) async {
@@ -549,7 +632,7 @@ Future<int> _show(HostStore store, ArgResults c, String? addrOverride) async {
   });
 }
 
-Future<int> _totp(HostStore store, ArgResults c, String? addrOverride) async {
+Future<int> _totp(HostStore store, ArgResults c, _Net addrOverride) async {
   final e = store.resolve(_need(c, 'label'));
   if (e.type != SecretType.totp) {
     throw _Usage('"${e.label}" is not a TOTP entry');
@@ -578,7 +661,7 @@ Future<int> _totp(HostStore store, ArgResults c, String? addrOverride) async {
   });
 }
 
-Future<int> _rm(HostStore store, ArgResults c, String? addrOverride) async {
+Future<int> _rm(HostStore store, ArgResults c, _Net addrOverride) async {
   final e = store.resolve(_need(c, 'label'));
   return _withKeeper(store, addrOverride, (client, k) async {
     try {
@@ -604,14 +687,9 @@ int _keeperCmd(HostStore store, ArgResults c) {
     stderr.writeln('rps: not paired.');
     return Exit.notPaired;
   }
-  final addr = c['set-addr'] as String?;
-  if (addr != null) {
-    parseAddress(addr);
-    store.keeper = KeeperInfo(k.name, k.pub, addr);
-  }
-  final kk = store.keeper!;
   stdout.writeln(
-    '${kk.name} at ${kk.address} key ${hexEncode(kk.pub).substring(0, 16)}...',
+    '${k.name}  key ${hexEncode(k.pub).substring(0, 16)}...\n'
+    '${k.viaRelay ? 'relay ${k.relay}' : 'direct ${k.address} (old pairing: run `rps pair` again)'}',
   );
   return Exit.ok;
 }
