@@ -100,3 +100,39 @@ The phone appends one record per pairing attempt, unknown-host connection, reque
 recovery change: time, action, outcome, host name / key prefix, registry label, entry id. It never
 records secrets or host notes. Records are SHA-256 hash-chained (`prev`, `hash`), and the app warns
 if the chain does not verify. The last 2000 records are kept.
+
+## Relay transport (v2, design, not implemented yet)
+
+Replaces direct TCP between host and keeper (ARCHITECTURE.md section 5). Everything inside Noise is unchanged.
+
+Relay: ntfy-compatible HTTP pub/sub. Publish = `POST {relay}/{topic}` with a text body. Subscribe = streaming
+`GET {relay}/{topic}/json` (keeper keeps it open; host opens it for the duration of one command).
+Topic names: 26 base32 characters (128 random bits), prefixed `rps-`.
+
+Relay message body (UTF-8 JSON, at most ~3.5 KB so it stays under the 4 KB message limit):
+
+```
+{"v":2, "sid":"<16 hex>", "seq":n, "fin":bool, "d":"<base64 chunk of a frame>"}
+```
+
+- One Noise frame is split into chunks; `fin` marks its last chunk. `seq` counts chunks per sid and direction.
+- The first frame of a sid carries the existing mode byte (1 session, 2 pairing).
+- Keeper: a new `sid` on a host's h2k topic = a new connection handed to `Keeper.serve`. Idle sids expire after the
+  existing idle timeout. Messages for unknown sids that are not a valid first frame are ignored.
+- Unknown host static at msg1: no msg2, nothing is posted (unchanged).
+- Replays: a replayed IK msg1 gets a msg2 the attacker cannot use (no ephemeral private key); replayed transport
+  chunks fail Noise decryption (nonce mismatch) and end that session.
+
+Pairing over the relay:
+
+1. Host makes `pair_topic` (random), a 32-byte psk and prints a QR:
+   `{"v":2,"pub":hex(host_pub),"psk":hex,"relay":url,"topic":pair_topic,"name":host_name}` plus a 16-character
+   code form: relay = default, and both psk and pair_topic are derived from the code (HKDF), as in the typed
+   fallback above.
+2. Phone posts `{"v":2,"keeper_pub":hex}` to `{pair_topic}-k`.
+3. Host runs IKpsk2 (mode 2) to that key over `{pair_topic}-h` / `{pair_topic}-k`, then sends
+   `pair_hello{name, h2k, k2h}` with two fresh random topics. A swapped keeper key cannot complete msg2.
+4. Phone confirms name and match code, stores host static + topics, answers ok. pair_topic is never used again.
+
+Limits on the public ntfy.sh server (rate limits, message size) make it unsuitable for large files. v1 caps app
+messages sent over a public relay at 256 KiB; self-hosted relays can raise it.

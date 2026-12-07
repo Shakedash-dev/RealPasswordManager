@@ -12,7 +12,7 @@ user-approved key operation. Attacker needs both devices, and gets only what you
 | Resident malware on host (RAT), long window | Every secret revealed during the window, plus the ability to request reveals | Reduced, not blocked |
 | Stolen phone, locked | Nothing (Keystore keys need biometric per use) | Blocked |
 | Stolen phone + host | Entries the attacker can biometric-approve | Needs your biometric |
-| LAN attacker | Can reach the keeper port, cannot finish handshake | Blocked (Noise IK, known statics only) |
+| Relay operator / network attacker | Ciphertext, timing, IP addresses, sizes. Can drop or delay messages | Cannot read or forge (Noise end to end). Can deny service |
 | Malicious host asks phone to reveal entry X while UI shows Y | Phone shows label from its OWN registry, not host text | Blocked |
 
 Explicit non-goals (v1): cloud backup, defending against a RAT you actively feed, host-side metadata privacy
@@ -23,7 +23,8 @@ Known residual risks (accepted, documented):
 2. Confused deputy: a RAT can request a reveal at a moment you expect a prompt. Mitigations: label from phone registry,
    requester name shown, per-entry rate limit, audit log, "phone-only" release policy for high-value entries.
 3. Phone loss = data loss unless the optional recovery key was set up (section 8).
-4. Keeper must be reachable: v1 uses an Android foreground service. No push (needs a cloud relay, out of scope).
+4. Keeper must be reachable: an Android foreground service keeps a subscription to the relay open (section 5).
+   If the relay is down or the OS kills the subscription, requests fail until it is back. Relay sees metadata.
 
 ## 2. Components
 
@@ -63,15 +64,28 @@ magic "RPS1" | version u8 | entry_id 16B | type u8 | chunk_size u32 | wrapped_de
 
 ## 5. Transport and pairing
 
-- TCP on LAN, length-prefixed frames, **Noise_IK_25519_ChaChaPoly_SHA256**. Host knows keeper static key, keeper knows
-  host static key.
-- **Pairing** (once): keeper shows QR = `{keeper_static_pub, one-time 32B psk, ip:port, name}`. Host runs
-  `rps pair`, scans/pastes it, handshakes with **IKpsk2** (psk from QR). Keeper stores host static key as trusted
-  (user confirms host name on phone). PSK is single-use and expires in 2 minutes.
-  Fallback without a camera (added at the user's request): the phone also shows `ip:port` plus a 16-character
-  code (80 bits) that the user types into `rps pair`. The psk is derived from the code; see PROTOCOL.md.
-- Later sessions: plain IK. Keeper rejects unknown host statics before any application data.
-- Discovery: last known address, mDNS later.
+Revised after the first device test (user decision): the devices never connect to each other directly. Both keep an
+outbound connection to an untrusted relay, so it works on any network (office Wi-Fi with client isolation, mobile
+data, after restarts) with no addresses and no re-pairing.
+
+- **Relay**: an ntfy-compatible pub/sub server, default `https://ntfy.sh` (free, no account), configurable so it can
+  be self-hosted. The relay is a dumb pipe: it carries the same Noise messages as before and sees only ciphertext.
+- **Noise is unchanged**: Noise_IK_25519_ChaChaPoly_SHA256 for sessions, IKpsk2 for pairing. Freshness (nonces,
+  ephemeral keys), forward secrecy, host authentication and number matching all come from Noise, not from the relay.
+- **Topics**: per paired host, two random 128-bit topic names (host->keeper, keeper->host), chosen by the host and
+  sent inside the encrypted `pair_hello`, then stored on both sides. Knowing a topic lets someone read ciphertext or post junk; junk from an unknown host static is
+  dropped before any prompt, as before.
+- **Sessions over the relay**: every relay message carries `{sid, seq, data}`. `sid` is random per `rps` invocation, so
+  several commands can run at once; `seq` orders chunks. Frames are split to fit the relay's message limit.
+- **Pairing** (once): `rps pair` prints a QR in the terminal = `{host_pub, one-time 32B psk, relay, pair_topic, name}`
+  plus the same as a 16-character code for phones without a working camera. The phone scans it (or the user types
+  the code) and posts its keeper public key to `pair_topic`. The host then runs IKpsk2 to that key with the psk; a
+  relay that swapped the key cannot finish msg2 without the psk. The user confirms the computer's name and 2-digit
+  code on the phone. Single use, 2-minute TTL, 5 attempts.
+- Later sessions: plain IK over the host's topics. Keeper rejects unknown host statics before any application data.
+- **Large files**: the free relay rate-limits and caps message size, so v1 over ntfy.sh is meant for passwords, notes,
+  TOTP and small files (limit in PROTOCOL.md). Big files need a self-hosted relay or a later attachment path.
+- The direct-TCP transport stays in the code as a test and development transport only.
 
 ## 6. Protocol (inside Noise transport, CBOR-free: simple length-prefixed JSON v1)
 
