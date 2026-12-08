@@ -88,6 +88,12 @@ class KeeperController extends ChangeNotifier {
   Future<void> fixBattery() => platform.requestIgnoreBatteryOptimizations();
   Future<void> fixFullScreen() => platform.requestFullScreenIntent();
 
+  /// Opens Android's settings for the "running in the background" channel
+  /// only (Android insists on that notification; the user may turn it off
+  /// there). Requests use another channel and keep working.
+  Future<void> hideStatusNotification() =>
+      platform.openStatusNotificationSettings();
+
   /// Re-checks the screen-off settings whenever the app comes back to the
   /// front (the user may have just changed them). Needs the Flutter binding.
   void watchLifecycle() =>

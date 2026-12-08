@@ -23,15 +23,23 @@ class KeeperService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
 
     companion object {
-        private const val CH_STATUS = "status"
+        // Minimum importance: no status-bar icon, no sound, folded at the
+        // bottom of the shade. A new id because a channel's importance
+        // cannot be lowered once created; the old one is deleted.
+        const val CH_STATUS = "listening"
+        private const val CH_STATUS_OLD = "status"
         private const val CH_REQUEST = "requests"
         private const val ID_STATUS = 1
         private const val ID_REQUEST = 2
 
         private fun channels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.deleteNotificationChannel(CH_STATUS_OLD)
             nm.createNotificationChannel(
-                NotificationChannel(CH_STATUS, "Keeper status", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CH_STATUS, "Running in the background", NotificationManager.IMPORTANCE_MIN).apply {
+                    description = "Android requires this while RPM listens for your computer. You can turn it off; requests still arrive."
+                    setShowBadge(false)
+                },
             )
             nm.createNotificationChannel(
                 NotificationChannel(CH_REQUEST, "Approval requests", NotificationManager.IMPORTANCE_HIGH),
@@ -75,8 +83,11 @@ class KeeperService : Service() {
         val status = intent?.getStringExtra("status") ?: "Running"
         val n: Notification = NotificationCompat.Builder(this, CH_STATUS)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("RPM keeper")
+            .setContentTitle("RPM")
             .setContentText(status)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setSilent(true)
+            .setShowWhen(false)
             .setOngoing(true)
             .setContentIntent(openApp(this))
             .build()

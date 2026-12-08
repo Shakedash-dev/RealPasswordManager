@@ -72,7 +72,8 @@ Session additions (Dec 2026):
   seen, -> `early_refused`; the host resends it in the session. A stale token in early data is also
   `early_refused` (not `cloned`), because a replay could carry one.
 - Typed code: for wrap, unwrap, reveal, totp and delete the phone first sends an interim message `{id, code}`
-  (4 digits, no `ok`) and the host shows the code; the final response follows once the user typed it.
+  (4 digits, no `ok`) and the host shows the code. wrap and delete: the user types it on the phone.
+  unwrap, reveal and totp: the phone shows it on the fingerprint prompt to compare. The final response follows.
 
 | op | JSON | body in | body out |
 |---|---|---|---|
@@ -103,8 +104,8 @@ Keeper rules (all enforced in `rpm_core/lib/src/keeper.dart`, tested in `keeper_
   Host may make policy stricter, never looser. A TOTP seed's format is checked on the host before `wrap`.
 - `min_interval` per entry is checked before each prompt (in-memory clock).
 - All user prompts are serialized globally across connections.
-- Per host: at most 10 prompts per minute, and 3 consecutive denials pause that host for 5 minutes
-  (no prompt is shown while paused). The user can lift the pause on the phone.
+- Per host: at most 100 prompts per minute. No pause after denials (owner's decision, Dec 2026; the
+  mechanism remains in `KeeperLimits.denialsBeforeLockout`, 0 = off).
 
 ## Recovery phrase, backup and restore
 

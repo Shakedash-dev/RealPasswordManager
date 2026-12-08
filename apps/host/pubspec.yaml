@@ -1,6 +1,6 @@
 name: rpm_host
 description: RPM host CLI. Encrypts and decrypts here; each secret's key is held by the phone.
-version: 0.1.0
+version: 0.1.1
 publish_to: none
 
 environment:

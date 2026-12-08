@@ -62,4 +62,7 @@ class FakePlatform implements KeeperPlatform {
   @override
   Future<void> requestFullScreenIntent() async =>
       settingsOpened.add('full_screen');
+  @override
+  Future<void> openStatusNotificationSettings() async =>
+      settingsOpened.add('status');
 }

@@ -20,16 +20,26 @@ import io.flutter.embedding.android.FlutterFragmentActivity
  *
  * Opened by a request notification (extra [EXTRA_REQUEST]) while the screen
  * is off or locked: it turns the screen on, shows over the lock screen only
- * as a plain cover (no app content), and asks for the unlock. The entry keys
- * need an unlocked device anyway. UNVERIFIED in the sandbox: needs a device.
+ * as a plain cover (no app content), and asks the system to unlock, which
+ * shows the fingerprint / PIN screen. Once unlocked this activity is on top,
+ * so the request continues here without tapping the notification.
+ *
+ * The unlock is asked for once the window has focus: asked earlier (screen
+ * still turning on) Android cancels it, which is the likely reason it only
+ * worked sometimes. Tapping the cover asks again.
+ * UNVERIFIED in the sandbox: needs a device.
  */
 class MainActivity : FlutterFragmentActivity() {
     companion object {
         const val EXTRA_REQUEST = "rpm_request"
+        private const val TEXT_WAIT = "Request from your computer\n\nUnlock to answer it"
+        private const val TEXT_TAP = "Request from your computer\n\nTap to unlock"
     }
 
     private var cover: TextView? = null
     private var userPresent: BroadcastReceiver? = null
+    private var wantUnlock = false
+    private var asking = false
 
     override fun getCachedEngineId(): String = RpmApplication.ENGINE_ID
 
@@ -37,7 +47,6 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setTurnScreenOn(true)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -57,40 +66,59 @@ class MainActivity : FlutterFragmentActivity() {
     private fun handleRequest(i: Intent?) {
         if (i?.getBooleanExtra(EXTRA_REQUEST, false) != true) return
         i.removeExtra(EXTRA_REQUEST)
-        setTurnScreenOn(true)
         if (!keyguard.isKeyguardLocked) return
         setShowWhenLocked(true)
+        setTurnScreenOn(true)
         showCover()
         watchUnlock()
+        wantUnlock = true
+        if (hasWindowFocus()) askUnlock()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && wantUnlock) askUnlock()
+    }
+
+    /** Shows the system's fingerprint / PIN screen over ours. */
+    private fun askUnlock() {
+        if (asking) return
+        if (!keyguard.isKeyguardLocked) return unlocked()
+        asking = true
         keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-            override fun onDismissSucceeded() = unlocked()
-            override fun onDismissCancelled() {
-                cover?.text = "Unlock your phone to answer the request from your computer."
+            override fun onDismissSucceeded() {
+                asking = false
+                unlocked()
             }
-            override fun onDismissError() {
-                cover?.text = "Unlock your phone to answer the request from your computer."
-            }
+            override fun onDismissCancelled() = notNow()
+            override fun onDismissError() = notNow()
         })
+    }
+
+    private fun notNow() {
+        asking = false
+        cover?.text = TEXT_TAP
     }
 
     /** Hides the app while it shows over the lock screen. */
     private fun showCover() {
         if (cover != null) return
         cover = TextView(this).apply {
-            text = "Unlock to answer the request"
+            text = TEXT_WAIT
             setTextColor(Color.WHITE)
             textSize = 20f
             gravity = Gravity.CENTER
             setPadding(64, 64, 64, 64)
             setBackgroundColor(Color.rgb(0x0E, 0x12, 0x2B))
             isClickable = true
+            setOnClickListener { askUnlock() }
         }
         addContentView(cover, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
         ))
     }
 
-    /** Unlocked from the lock screen itself rather than our prompt. */
+    /** Unlocked from the lock screen itself (e.g. fingerprint) rather than our prompt. */
     private fun watchUnlock() {
         if (userPresent != null) return
         userPresent = object : BroadcastReceiver() {
@@ -100,11 +128,13 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun unlocked() {
+        wantUnlock = false
         (cover?.parent as? ViewGroup)?.removeView(cover)
         cover = null
         userPresent?.let { runCatching { unregisterReceiver(it) } }
         userPresent = null
         setShowWhenLocked(false)
+        setTurnScreenOn(false)
         ActivityTracker.recheck()
     }
 

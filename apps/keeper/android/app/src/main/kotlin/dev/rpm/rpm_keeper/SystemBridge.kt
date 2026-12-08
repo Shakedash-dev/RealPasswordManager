@@ -91,6 +91,15 @@ class SystemBridge(private val ctx: Context) : MethodChannel.MethodCallHandler {
                     }
                     result.success(null)
                 }
+                "openStatusNotificationSettings" -> {
+                    ctx.startActivity(
+                        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, KeeperService.CH_STATUS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                    result.success(null)
+                }
                 "requestIgnoreBatteryOptimizations" -> {
                     @SuppressLint("BatteryLife")
                     val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)

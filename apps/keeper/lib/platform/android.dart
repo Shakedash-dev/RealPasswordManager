@@ -178,4 +178,8 @@ class AndroidKeeperPlatform implements KeeperPlatform {
   @override
   Future<void> requestFullScreenIntent() =>
       _system.invokeMethod('requestFullScreenIntent');
+
+  @override
+  Future<void> openStatusNotificationSettings() =>
+      _system.invokeMethod('openStatusNotificationSettings');
 }

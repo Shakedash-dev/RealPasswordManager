@@ -82,6 +82,15 @@ class HomeScreen extends StatelessWidget {
                                 ),
                               ),
                               IconButton(
+                                key: const Key('hide-status-notification'),
+                                tooltip: 'Turn off the "running in the background" notification',
+                                color: Colors.white,
+                                icon: const Icon(
+                                  Icons.notifications_off_outlined,
+                                ),
+                                onPressed: controller.hideStatusNotification,
+                              ),
+                              IconButton(
                                 key: const Key('open-recovery'),
                                 tooltip: 'Recovery',
                                 color: Colors.white,

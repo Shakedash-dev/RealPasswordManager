@@ -11,7 +11,7 @@ import 'package:rpm_keeper/ui/ui_bridge.dart';
 
 import 'fakes.dart';
 
-const _p = Prompt(
+final _p = Prompt(
   action: PromptAction.reveal,
   label: 'Bank',
   type: SecretType.password,
@@ -160,7 +160,7 @@ void main() {
       final plat = FakePlatform('/tmp');
       final ui = AppKeeperUi(nav, plat);
       await t.pumpWidget(_app(nav));
-      const seed = Prompt(
+      final seed = Prompt(
         action: PromptAction.showOnPhone,
         label: 'Wallet',
         type: SecretType.seedPhrase,
@@ -186,7 +186,7 @@ void main() {
     await t.pumpWidget(_app(nav));
     nav.currentState!.push(
       MaterialPageRoute(
-        builder: (_) => const SecretScreen(
+        builder: (_) => SecretScreen(
           prompt: _p,
           secret: 'pw',
           visibleFor: Duration(seconds: 3),
@@ -280,7 +280,7 @@ void main() {
     final f = nav.currentState!.push<bool>(
       MaterialPageRoute(
         builder: (_) =>
-            const ApprovalScreen(prompt: _p, timeout: Duration(seconds: 60)),
+            ApprovalScreen(prompt: _p, timeout: Duration(seconds: 60)),
         fullscreenDialog: true,
       ),
     );

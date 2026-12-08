@@ -74,7 +74,7 @@ void main() {
     }
   }
 
-  const reveal = Prompt(
+  final reveal = Prompt(
     action: PromptAction.reveal,
     label: 'Chase - checking',
     type: SecretType.password,
@@ -86,7 +86,7 @@ void main() {
     await shot(
       t,
       'approval',
-      const ApprovalScreen(prompt: reveal, timeout: Duration(seconds: 60)),
+      ApprovalScreen(prompt: reveal, timeout: Duration(seconds: 60)),
     );
   });
 
@@ -94,7 +94,7 @@ void main() {
     await shot(
       t,
       'code_entry',
-      const CodeEntryScreen(
+      CodeEntryScreen(
         prompt: reveal,
         attempt: 1,
         timeout: Duration(seconds: 60),
@@ -106,7 +106,7 @@ void main() {
     await shot(
       t,
       'approval_dark',
-      const ApprovalScreen(prompt: reveal, timeout: Duration(seconds: 60)),
+      ApprovalScreen(prompt: reveal, timeout: Duration(seconds: 60)),
       b: Brightness.dark,
     );
   });
@@ -115,7 +115,7 @@ void main() {
     await shot(
       t,
       'delete',
-      const ApprovalScreen(
+      ApprovalScreen(
         prompt: Prompt(
           action: PromptAction.delete,
           label: 'Old router admin',
@@ -131,7 +131,7 @@ void main() {
     await shot(
       t,
       'seed',
-      const SecretScreen(
+      SecretScreen(
         prompt: Prompt(
           action: PromptAction.showOnPhone,
           label: 'Hardware wallet',
@@ -243,6 +243,8 @@ void main() {
     await t.runAsync(c.checkBackground);
     await t.pump();
     expect(find.byKey(const Key('screen-off-setup')), findsNothing);
+    await t.tap(find.byKey(const Key('hide-status-notification')));
+    expect(plat.settingsOpened.last, 'status');
     await t.runAsync(() => c.stop());
   });
 
@@ -524,7 +526,7 @@ void main() {
     await shot(
       t,
       'restore_approval',
-      const ApprovalScreen(
+      ApprovalScreen(
         prompt: Prompt(
           action: PromptAction.restore,
           label: 'GitHub',

@@ -113,8 +113,10 @@ data, after restarts) with no addresses and no re-pairing.
 The old 2-digit match code was derived from the handshake, so a host-side attacker could compute it and show the
 same number. Now, for every secret operation (wrap, unwrap, reveal on phone, totp, delete) the **phone** draws a
 random 4-digit code (bias-free), sends it to the computer inside the encrypted session, and the computer shows it.
-The user must type it on the phone before the biometric prompt. 3 wrong tries or a cancel = denied (counts toward
-the lockout, audited as `code:wrong`). This proves the person at the phone is looking at this computer's screen
+For add and delete the user types it on the phone before the biometric prompt (3 wrong tries or a cancel = denied,
+audited as `code:wrong`). For viewing (unwrap, show on phone, TOTP) the phone puts the code on the fingerprint prompt
+and the user compares it with the computer (owner's decision, Dec 2026: no typing to view). Comparing is weaker
+than typing: it is easy to approve without looking. This proves the person at the phone is looking at this computer's screen
 right now; a RAT on the computer still sees the code, so it does not stop a RAT (section 1). Pairing, restore and
 add_recovery do not ask for it (pairing has its own 80-bit code; the other two are explicit maintenance flows).
 
@@ -130,8 +132,11 @@ is caught. Unblocking = remove the computer on the phone and pair again.
 
 The computer key itself goes into the Secret Service login keyring (`secret-tool`) when one is available; host.json
 then only names the keyring entry. An older host.json with the key is moved into the keyring on first use.
-`RPM_KEYRING=0` keeps it in the file. Lockouts (3 denials -> 5 minutes) and the ratchet state are persisted on the
-phone, so restarting the app does not reset them.
+`RPM_KEYRING=0` keeps it in the file. The ratchet state is persisted on the phone, so restarting the app does not
+reset it.
+
+Limits (owner's decision, Dec 2026): no lockout after denied requests, and at most 100 prompts per computer per
+minute (was 10 a minute plus a 5-minute pause after 3 denials). The lockout code stays, off by default.
 
 ### Speed
 
@@ -151,8 +156,12 @@ Measured problem: a command took about 10 relay round trips. Changes:
 
 The foreground service already received requests with the screen off, but the prompt only appeared once the
 screen was on. Now a request turns the screen on through a full-screen-intent notification and the approval
-screen is shown over the lock screen (`showWhenLocked`, `turnScreenOn`) behind a cover; the code entry and
-biometric run only after the user unlocks (`requestDismissKeyguard`). A partial wake lock is held while the
+screen is shown over the lock screen (`showWhenLocked`, `turnScreenOn`) behind a cover, and the system unlock
+screen (fingerprint / PIN) is asked for once the window has focus (`requestDismissKeyguard`; asked earlier, while
+the screen was still turning on, Android cancelled it, so it only worked sometimes). After the unlock the app is on
+top and goes straight to the request; tapping the cover asks again. The "running in the background" notification
+that Android requires for the listener is on a minimum-importance channel (no status-bar icon, silent), and the
+home screen has a button to turn that channel off. A partial wake lock is held while the
 request is brought forward. The home screen has a setup card for battery optimisation and the Android 14+
 full-screen-intent permission. Not verified on a device: Doze, OEM battery savers and lock-screen behaviour vary.
 

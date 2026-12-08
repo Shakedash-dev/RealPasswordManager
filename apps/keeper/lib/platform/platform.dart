@@ -38,4 +38,5 @@ abstract interface class KeeperPlatform {
   /// Android 14+: may this app wake the screen with a full-screen request?
   Future<bool> canUseFullScreenIntent();
   Future<void> requestFullScreenIntent();
+  Future<void> openStatusNotificationSettings();
 }

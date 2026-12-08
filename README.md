@@ -18,7 +18,7 @@ turn the screen on.
 Ubuntu / Debian (desktop app + `realpm`, with start-menu entry and icon):
 
 ```bash
-sudo apt install ./realpm_0.1.0_amd64.deb
+sudo apt install ./realpm_0.1.1_amd64.deb
 ```
 
 Any Linux, no root (installs to `~/.local`):
