@@ -44,6 +44,7 @@ void main() {
   late String home;
   late RecoveryPhrase phrase;
   var approve = true;
+  String? denyLabel; // the phone denies prompts for this label
 
   setUpAll(() async {
     tmp = await Directory.systemTemp.createTemp('rps_e2e');
@@ -61,6 +62,7 @@ void main() {
 
   setUp(() async {
     approve = true;
+    denyLabel = null;
     ui = _Ui();
     vault = SoftwareVault(approve: (_) async => approve);
     keeper = Keeper(
@@ -92,7 +94,9 @@ void main() {
   Future<void> newPhone({RecoveryPhrase? restoreFrom}) async {
     await listener.stop();
     ui = _Ui();
-    vault = SoftwareVault(approve: (_) async => approve);
+    vault = SoftwareVault(
+      approve: (p) async => approve && p.label != denyLabel,
+    );
     keeper = Keeper(
       name: 'Pixel 2',
       staticKey: await NoiseKeyPair.generate(),
@@ -105,6 +109,22 @@ void main() {
       );
       await keeper.beginRestore(await typed.keyPair());
     }
+    listener = RelayKeeperListener(keeperRelay, keeper);
+    await listener.start();
+  }
+
+  /// The phone app is killed and started again: same Keystore and identity,
+  /// state reloaded from its JSON file, nothing kept in memory.
+  Future<void> restartPhone() async {
+    await listener.stop();
+    final saved = jsonEncode(keeper.state.toJson());
+    keeper = Keeper(
+      name: keeper.name,
+      staticKey: keeper.staticKey,
+      vault: vault,
+      ui: ui,
+      state: KeeperState.fromJson((jsonDecode(saved) as Map).cast()),
+    );
     listener = RelayKeeperListener(keeperRelay, keeper);
     await listener.start();
   }
@@ -612,6 +632,129 @@ void main() {
       expect(out(r), contains('Restored 1 of 1'));
       expect(out(await rps(['get', 'Legacy', '--stdout'])), 'old-pw');
     },
+  );
+
+  test(
+    'worst case: phone AND computer lost; phrase + backup recover every secret',
+    () async {
+      await pair();
+      final big = List<int>.generate(300 * 1024, (i) => (i * 31 + 7) & 255);
+      final bigFile =
+          '${tmp.path}/big-${DateTime.now().microsecondsSinceEpoch}';
+      File(bigFile).writeAsBytesSync(big);
+      const seed = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+      final added = <List<String>>[
+        ['GitHub', '--stdin'],
+        ['Bank', '--stdin', '--phone-only'],
+        ['AWS', '-t', 'totp', '--stdin'],
+        ['Notes', '-t', 'note', '--stdin'],
+        ['Ledger', '-t', 'seed_phrase', '--stdin'],
+        ['Token', '-t', 'bytes', '--stdin'],
+        ['Archive', '-t', 'file', '--file', bigFile],
+      ];
+      final secrets = {
+        'GitHub': 'gh-pw',
+        'Bank': 'bank-pw',
+        'AWS': 'otpauth://totp/x?secret=$seed',
+        'Notes': 'line 1\nline 2 ünïcode',
+        'Ledger': 'abandon ability able about',
+        'Token': 'raw-bytes',
+      };
+      for (final a in added) {
+        final r = await rps(['add', ...a], stdinText: secrets[a.first]);
+        expect(r.exitCode, 0, reason: '${a.first}: ${r.stderr}');
+      }
+      final totpBefore = out(await rps(['totp', 'AWS']));
+      final bak = '${tmp.path}/w-${DateTime.now().microsecondsSinceEpoch}';
+      expect((await rps(['backup', bak])).exitCode, 0);
+
+      // Both devices gone. Left: the phrase (words) and the backup file.
+      final words = (await phrase.words()).join(' ');
+      final home2 = (await tmp.createTemp('home-new')).path;
+      expect((await rps(['restore-backup', bak], rpsHome: home2)).exitCode, 0);
+      await newPhone(
+        restoreFrom: await RecoveryPhrase.parse(words.toUpperCase()),
+      );
+      await pair(rpsHome: home2);
+
+      // Interrupted: the user denies one prompt halfway. Nothing is lost,
+      // running it again carries on.
+      denyLabel = 'Notes';
+      var r = await rps(['restore'], rpsHome: home2);
+      expect(r.exitCode, 3, reason: '${out(r)}${r.stderr}');
+      expect(out(r), contains('restored: AWS'));
+      denyLabel = null;
+      // The app is killed mid-restore: the session is gone with it.
+      await restartPhone();
+      r = await rps(['restore'], rpsHome: home2);
+      expect(r.stderr, contains('not restoring'));
+      // The user types the phrase again.
+      await keeper.beginRestore(await phrase.keyPair());
+      r = await rps(['restore'], rpsHome: home2);
+      expect(r.exitCode, 0, reason: '${out(r)}${r.stderr}');
+      expect(out(r), contains('already there: GitHub'));
+      expect(out(r), contains('Restored 4 of 7'));
+      keeper.endRestore();
+
+      // Phone restarted again after restoring: everything persisted.
+      await restartPhone();
+      Future<void> checkAll(String h) async {
+        expect(
+          out(await rps(['get', 'GitHub', '--stdout'], rpsHome: h)),
+          'gh-pw',
+        );
+        for (final n in ['Notes', 'Token']) {
+          expect(
+            out(await rps(['get', n, '--stdout'], rpsHome: h)),
+            secrets[n],
+            reason: n,
+          );
+        }
+        final f = await rps(['get', 'Archive', '--stdout'], rpsHome: h);
+        expect(f.stdout, big, reason: 'large multi-chunk file');
+        final t = out(await rps(['totp', 'AWS'], rpsHome: h));
+        expect(t, matches(RegExp(r'^\d{6}')));
+        // Same seed: same code within the same 30 s window (or the next).
+        expect(
+          t.substring(0, 6) == totpBefore.substring(0, 6) ||
+              DateTime.now().second % 30 < 5,
+          isTrue,
+        );
+        // Phone-only stayed phone-only.
+        final b = await rps(['get', 'Bank', '--stdout'], rpsHome: h);
+        expect(out(b), isNot(contains('bank-pw')));
+        expect(out(b), contains('Shown on'));
+        expect(ui.shown.last, 'bank-pw');
+        await rps(['show', 'Ledger'], rpsHome: h);
+        expect(ui.shown.last, 'abandon ability able about');
+      }
+
+      await checkAll(home2);
+      // A secret added on the new phone is covered by the same phrase.
+      r = await rps(['add', 'New', '--stdin'], rpsHome: home2, stdinText: 'n');
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(
+        out(await rps(['ls'], rpsHome: home2)),
+        isNot(contains('NO RECOVERY')),
+      );
+
+      // And again: this phone lost too. A third phone, same phrase.
+      await newPhone(restoreFrom: phrase);
+      await pair(rpsHome: home2);
+      r = await rps(['restore'], rpsHome: home2);
+      expect(out(r), contains('Restored 8 of 8'));
+      keeper.endRestore();
+      await checkAll(home2);
+      expect(out(await rps(['get', 'New', '--stdout'], rpsHome: home2)), 'n');
+
+      // A wrong phrase opens nothing.
+      await newPhone(restoreFrom: RecoveryPhrase.generate());
+      await pair(rpsHome: home2);
+      r = await rps(['restore'], rpsHome: home2);
+      expect(out(r), contains('Restored 0 of 8'));
+      expect(vault.prompts, isEmpty, reason: 'checked before any prompt');
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
   );
 
   test('a phone without a recovery phrase refuses new entries', () async {
