@@ -15,6 +15,7 @@ import 'package:rps_keeper/ui/activity_screen.dart';
 import 'package:rps_keeper/ui/approval_screen.dart';
 import 'package:rps_keeper/ui/home_screen.dart';
 import 'package:rps_keeper/ui/pair_screen.dart';
+import 'package:rps_keeper/ui/phrase_screen.dart';
 import 'package:rps_keeper/ui/secret_screen.dart';
 import 'package:rps_keeper/ui/theme.dart';
 
@@ -159,6 +160,7 @@ void main() {
         relayFactory: (_) => relay,
       );
       await c.init();
+      await c.confirmPhrase(c.newPhrase());
       final (_, cl) = await pairController(c, relay, name: 'work-laptop');
       for (final (type, label, body) in [
         ('password', 'GitHub', 'x'),
@@ -237,8 +239,9 @@ void main() {
 
   Future<(KeeperController, MemoryRelay)> controller(
     WidgetTester t,
-    String name,
-  ) async {
+    String name, {
+    bool phrase = true,
+  }) async {
     t.view.physicalSize = const Size(1200, 3000); // 400x1000, phone-shaped
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
@@ -253,6 +256,7 @@ void main() {
         relayFactory: (_) => relay,
       );
       await c.init();
+      if (phrase) await c.confirmPhrase(c.newPhrase());
     });
     return (c, relay);
   }
@@ -347,5 +351,125 @@ void main() {
     );
     await t.pumpWidget(const SizedBox());
     await t.runAsync(() => c.stop());
+  });
+
+  testWidgets('first run: only setup until the phrase is written and checked', (
+    t,
+  ) async {
+    final (c, _) = await controller(t, 'setup', phrase: false);
+    await t.pumpWidget(
+      MaterialApp(
+        home: HomeScreen(controller: c, activePrompt: ValueNotifier(null)),
+      ),
+    );
+    await settle(t, 2);
+    expect(find.byType(SetupScreen), findsOneWidget);
+    expect(find.byKey(const Key('pair')), findsNothing);
+    await t.tap(find.byKey(const Key('setup-create')));
+    await settle(t);
+    // Copy: the flow blanks its list when it finishes.
+    final shown = t.widget<PhraseShowScreen>(find.byType(PhraseShowScreen));
+    final words = [...shown.words];
+    expect(words, hasLength(24));
+    expect(find.text(words.last), findsOneWidget);
+    expect((c.platform as FakePlatform).secure, isTrue);
+    await t.tap(find.byKey(const Key('phrase-written')));
+    await settle(t, 2);
+    final asked = [
+      for (var i = 1; i <= 24; i++)
+        if (find.byKey(Key('confirm-word-$i')).evaluate().isNotEmpty) i,
+    ];
+    expect(asked, hasLength(3));
+    for (final i in asked) {
+      await t.enterText(find.byKey(Key('confirm-word-$i')), words[i - 1]);
+    }
+    await t.pump();
+    await t.tap(find.byKey(const Key('phrase-confirm')));
+    await settle(t);
+    await t.pumpAndSettle();
+    expect(shown.words.every((w) => w.isEmpty), isTrue, reason: 'blanked');
+    expect(c.needsSetup, isFalse);
+    expect((c.platform as FakePlatform).secure, isFalse);
+    expect(find.byType(SetupScreen), findsNothing);
+    expect(find.byKey(const Key('pair')), findsOneWidget);
+    // The phrase it keeps the public key of is the one that was shown.
+    final k = await t.runAsync(
+      () async => (await RecoveryPhrase.parse(words.join(' '))).keyPair(),
+    );
+    expect(c.keeper.state.recoveryPub, k!.pk);
+    await t.runAsync(() => c.stop());
+  });
+
+  testWidgets('first run restore: typo shows an error, then banner', (t) async {
+    final (c, _) = await controller(t, 'restore', phrase: false);
+    final words = await t.runAsync(() => RecoveryPhrase.generate().words());
+    await t.pumpWidget(
+      MaterialApp(
+        home: HomeScreen(controller: c, activePrompt: ValueNotifier(null)),
+      ),
+    );
+    await settle(t, 2);
+    await t.tap(find.byKey(const Key('setup-restore')));
+    await settle(t);
+    final submit = find.byKey(const Key('restore-submit'));
+    await t.enterText(
+      find.byKey(const Key('restore-words')),
+      'abandon ability',
+    );
+    await t.pump();
+    expect(find.text('2 / 24 words'), findsOneWidget);
+    expect(t.widget<FilledButton>(submit).onPressed, isNull);
+    final typo = [...words!]..[3] = 'abandonn';
+    await t.enterText(find.byKey(const Key('restore-words')), typo.join(' '));
+    await t.pump();
+    await t.tap(submit);
+    await settle(t);
+    expect(find.textContaining('abandonn'), findsWidgets);
+    expect(c.needsSetup, isTrue);
+    await t.enterText(find.byKey(const Key('restore-words')), words.join(' '));
+    await t.pump();
+    await t.tap(submit);
+    await settle(t);
+    await t.pumpAndSettle();
+    expect(c.restoring, isTrue);
+    expect(find.byType(PhraseRestoreScreen), findsNothing);
+    expect(find.byKey(const Key('restore-banner')), findsOneWidget);
+    await t.tap(find.byKey(const Key('restore-finish')));
+    await settle(t, 2);
+    expect(c.restoring, isFalse);
+    expect(find.byKey(const Key('restore-banner')), findsNothing);
+    await t.runAsync(() => c.stop());
+  });
+
+  testWidgets('setup', (t) async {
+    final (c, _) = await controller(t, 'shots', phrase: false);
+    await shot(t, 'setup', SetupScreen(controller: c));
+    await t.pumpWidget(const SizedBox());
+    await t.runAsync(() => c.stop());
+  });
+
+  testWidgets('phrase', (t) async {
+    final words = await t.runAsync(
+      () async =>
+          (await RecoveryPhrase.fromEntropy(List.filled(32, 7))).words(),
+    );
+    await shot(t, 'phrase', PhraseShowScreen(words: words!));
+  });
+
+  testWidgets('restore approval', (t) async {
+    await shot(
+      t,
+      'restore_approval',
+      const ApprovalScreen(
+        prompt: Prompt(
+          action: PromptAction.restore,
+          label: 'GitHub',
+          type: SecretType.password,
+          hostName: 'new-laptop',
+          matchCode: '31',
+        ),
+        timeout: Duration(seconds: 60),
+      ),
+    );
   });
 }

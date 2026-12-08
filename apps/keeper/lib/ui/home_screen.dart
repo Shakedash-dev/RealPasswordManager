@@ -8,6 +8,7 @@ import 'approval_screen.dart';
 import 'common.dart';
 import 'entry_screen.dart';
 import 'pair_screen.dart';
+import 'phrase_screen.dart';
 import 'recovery_screen.dart';
 import 'theme.dart';
 
@@ -41,6 +42,9 @@ class HomeScreen extends StatelessWidget {
                   : const CircularProgressIndicator(),
             ),
           );
+        }
+        if (controller.needsSetup) {
+          return SetupScreen(controller: controller);
         }
         final entries = controller.entries;
         final hosts = controller.hosts;
@@ -81,7 +85,7 @@ class HomeScreen extends StatelessWidget {
                             ),
                             IconButton(
                               key: const Key('open-recovery'),
-                              tooltip: 'Recovery key',
+                              tooltip: 'Recovery',
                               color: white,
                               icon: const Icon(
                                 Icons.health_and_safety_outlined,
@@ -103,6 +107,8 @@ class HomeScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (controller.restoring)
+                    RestoreBanner(controller: controller),
                   _Section('Secrets', entries.length),
                   if (entries.isEmpty)
                     const _Empty(

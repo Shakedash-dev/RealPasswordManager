@@ -142,23 +142,48 @@ class KeeperController extends ChangeNotifier {
   /// Waits for pending audit writes (tests).
   Future<void> flushAudit() => _auditWrite;
 
-  /// Generates a recovery key pair ON THE PHONE. Nothing is stored until
-  /// [enableRecovery] is called with the public key, after the user has
-  /// written the private key down.
-  Future<(HpkeKeyPair, String)> newRecoveryKey() async {
-    final k = await HpkeKeyPair.generate();
-    return (k, await encodeRecoveryKey(k.sk));
-  }
+  /// No recovery phrase yet: the app shows setup and nothing else. Entries
+  /// cannot be created until it is done (the keeper refuses `wrap`).
+  bool get needsSetup => _keeper != null && _keeper!.state.recoveryPub == null;
 
-  Future<void> enableRecovery(Uint8List pub) async {
-    await keeper.setRecoveryKey(pub);
-    recoveryFingerprintText = await recoveryFingerprint(pub);
+  /// A new phrase, made ON THE PHONE. Nothing is stored until
+  /// [confirmPhrase], after the user has written the words down.
+  RecoveryPhrase newPhrase() => RecoveryPhrase.generate();
+
+  /// Keeps only the phrase's public key, then wipes the phrase.
+  Future<void> confirmPhrase(RecoveryPhrase p) async {
+    try {
+      final k = await p.keyPair();
+      await keeper.setRecoveryKey(k.pk);
+      k.sk.fillRange(0, k.sk.length, 0);
+      recoveryFingerprintText = await recoveryFingerprint(k.pk);
+    } finally {
+      p.wipe();
+    }
     notifyListeners();
   }
 
-  Future<void> disableRecovery() async {
-    await keeper.setRecoveryKey(null);
-    recoveryFingerprintText = null;
+  /// New phone: the user typed the phrase. Opens a restore session (key in
+  /// memory only, 30 minutes) for `rps restore` on the computer. Throws
+  /// [PhraseException] for typos, [StateError] if this phone already has a
+  /// different phrase.
+  Future<void> restoreFromPhrase(String words) async {
+    final p = await RecoveryPhrase.parse(words);
+    try {
+      final k = await p.keyPair();
+      await keeper.beginRestore(k);
+      k.sk.fillRange(0, k.sk.length, 0);
+      recoveryFingerprintText = await recoveryFingerprint(k.pk);
+    } finally {
+      p.wipe();
+    }
+    notifyListeners();
+  }
+
+  bool get restoring => _keeper?.restoring ?? false;
+
+  void finishRestore() {
+    keeper.endRestore();
     notifyListeners();
   }
 

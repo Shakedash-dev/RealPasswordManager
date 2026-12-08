@@ -40,6 +40,7 @@ void main() {
       final vault = SoftwareVault();
       final c = make(p, vault);
       await c.init();
+      await c.confirmPhrase(c.newPhrase());
       expect(c.running, isTrue);
       expect(p.serviceStatus, contains('Ready'));
       final keyFile = File('${dir.path}/keeper_key.bin');
@@ -85,6 +86,7 @@ void main() {
     final vault = SoftwareVault();
     final c = make(p, vault);
     await c.init();
+    await c.confirmPhrase(c.newPhrase());
     final (_, client) = await pairController(c, relay, name: 'lap');
     final r = await client.createEntry({
       'type': 'password',
@@ -116,6 +118,7 @@ void main() {
       final vault = SoftwareVault();
       final c = make(p, vault);
       await c.init();
+      await c.confirmPhrase(c.newPhrase());
       final (_, client) = await pairController(c, relay, name: 'lap');
       await client.createEntry({
         'type': 'password',
@@ -123,12 +126,16 @@ void main() {
       }, body: Uint8List.fromList(utf8.encode('pw')));
       await client.close();
       await c.flushAudit();
-      expect(c.audit.records.map((r) => r.event.action), ['pair', 'create']);
+      expect(c.audit.records.map((r) => r.event.action), [
+        'recovery',
+        'pair',
+        'create',
+      ]);
       await c.stop();
 
       final c2 = make(p, vault);
       await c2.init();
-      expect(c2.audit.records, hasLength(2));
+      expect(c2.audit.records, hasLength(3));
       expect(c2.auditIntact, isTrue);
       await c2.stop();
 
@@ -143,26 +150,85 @@ void main() {
     },
   );
 
-  test('recovery: phone generates key, stores only the public half', () async {
-    final p = FakePlatform(dir.path);
-    final c = make(p, SoftwareVault());
-    await c.init();
-    final (k, text) = await c.newRecoveryKey();
-    expect(
-      c.keeper.state.recoveryPub,
-      isNull,
-      reason: 'nothing stored before confirm',
-    );
-    await c.enableRecovery(k.pk);
-    expect(c.recoveryFingerprintText, await recoveryFingerprint(k.pk));
-    final state = File('${dir.path}/state.json').readAsStringSync();
-    expect(state, contains(hexEncode(k.pk)));
-    expect(state, isNot(contains(hexEncode(k.sk))));
-    expect(await decodeRecoveryKey(text), k.sk);
-    await c.disableRecovery();
-    expect(c.keeper.state.recoveryPub, isNull);
-    await c.stop();
-  });
+  test(
+    'setup is required; only the public half of the phrase is kept',
+    () async {
+      final p = FakePlatform(dir.path);
+      final c = make(p, SoftwareVault());
+      await c.init();
+      expect(c.needsSetup, isTrue);
+      final (_, client) = await pairController(c, relay, name: 'lap');
+      await expectLater(
+        client.createEntry({
+          'type': 'password',
+          'label': 'G',
+        }, body: Uint8List.fromList(utf8.encode('pw'))),
+        throwsA(isA<RpsError>().having((e) => e.code, 'code', 'policy')),
+        reason: 'no secrets before the phrase exists',
+      );
+      final phrase = c.newPhrase();
+      final words = (await phrase.words()).join(' ');
+      final k = await phrase.keyPair();
+      expect(
+        c.keeper.state.recoveryPub,
+        isNull,
+        reason: 'nothing before confirm',
+      );
+      await c.confirmPhrase(phrase);
+      expect(c.needsSetup, isFalse);
+      expect(phrase.entropy.every((b) => b == 0), isTrue, reason: 'wiped');
+      expect(c.recoveryFingerprintText, await recoveryFingerprint(k.pk));
+      final state = File('${dir.path}/state.json').readAsStringSync();
+      expect(state, contains(hexEncode(k.pk)));
+      expect(state, isNot(contains(hexEncode(k.sk))));
+      for (final w in words.split(' ').toSet()) {
+        expect(state, isNot(contains('"$w"')));
+      }
+      await client.createEntry({
+        'type': 'password',
+        'label': 'G',
+      }, body: Uint8List.fromList(utf8.encode('pw')));
+      // Survives restart: no setup again.
+      await client.close();
+      await c.stop();
+      final c2 = make(p, SoftwareVault());
+      await c2.init();
+      expect(c2.needsSetup, isFalse);
+      await c2.stop();
+    },
+  );
+
+  test(
+    'restore from phrase: typos rejected, session opens and finishes',
+    () async {
+      final c = make(FakePlatform(dir.path), SoftwareVault());
+      await c.init();
+      final phrase = RecoveryPhrase.generate();
+      final words = await phrase.words();
+      final pub = (await phrase.keyPair()).pk;
+      await expectLater(
+        c.restoreFromPhrase(words.take(23).join(' ')),
+        throwsA(isA<PhraseException>()),
+      );
+      final typo = [...words]..[5] = 'zzzz';
+      await expectLater(
+        c.restoreFromPhrase(typo.join(' ')),
+        throwsA(isA<PhraseException>()),
+      );
+      expect(c.needsSetup, isTrue);
+      expect(c.restoring, isFalse);
+      await c.restoreFromPhrase(words.join('  ').toUpperCase());
+      expect(c.needsSetup, isFalse);
+      expect(c.restoring, isTrue);
+      expect(c.keeper.state.recoveryPub, pub);
+      c.finishRestore();
+      expect(c.restoring, isFalse);
+      // A different phrase cannot replace this one.
+      final other = await RecoveryPhrase.generate().words();
+      await expectLater(c.restoreFromPhrase(other.join(' ')), throwsStateError);
+      await c.stop();
+    },
+  );
 
   test('online once subscribed; bad code is a FormatException', () async {
     final c = make(FakePlatform(dir.path), SoftwareVault());
@@ -221,6 +287,7 @@ void main() {
   test('relay refusing replies is visible, and clears', () async {
     final c = make(FakePlatform(dir.path), SoftwareVault());
     await c.init();
+    await c.confirmPhrase(c.newPhrase());
     final (host, cl) = await pairController(c, relay);
     await cl.close();
     var notified = 0;

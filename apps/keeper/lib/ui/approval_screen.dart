@@ -14,6 +14,8 @@ String verbFor(PromptAction a) => switch (a) {
   PromptAction.totp => 'Send a one-time code',
   PromptAction.delete => 'Delete for good',
   PromptAction.pair => 'Pair a new computer',
+  PromptAction.addRecovery => 'Add to recovery phrase',
+  PromptAction.restore => 'Restore to this phone',
 };
 
 /// The request, laid out like a token's confirm display: what (the phone's
@@ -108,6 +110,10 @@ String _consequence(Prompt p) => switch (p.action) {
   PromptAction.delete => 'The key is destroyed. The copy on the computer becomes unreadable for good.',
   PromptAction.pair =>
     '${p.hostName} will be able to ask for secrets. Every request still needs you.',
+  PromptAction.addRecovery =>
+    'The key to this secret is also locked to your recovery phrase, so the phrase plus a backup of ${p.hostName} can restore it. Nothing readable is sent.',
+  PromptAction.restore =>
+    'Your recovery phrase opens this secret\'s key and a new hardware key on this phone takes over. The name and type come from ${p.hostName}: check they look right.',
 };
 
 class ApprovalScreen extends StatefulWidget {

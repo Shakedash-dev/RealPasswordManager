@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rps_core/rps_core.dart';
 import 'package:rps_keeper/ui/approval_screen.dart';
-import 'package:rps_keeper/ui/recovery_screen.dart';
+import 'package:rps_keeper/ui/phrase_screen.dart';
 import 'package:rps_keeper/ui/secret_screen.dart';
 import 'package:rps_keeper/ui/ui_bridge.dart';
 
@@ -41,7 +41,7 @@ void main() {
       expect(t.widget<Text>(tag).data, 'Bank');
       expect(find.text('Requested by work-laptop'), findsOneWidget);
       expect(
-        find.bySemanticsLabel('Send "Bank" to work-laptop'),
+        find.bySemanticsLabel('Unlock "Bank" on work-laptop'),
         findsOneWidget,
       );
       expect(find.byKey(const Key('match-code')), findsNothing);
@@ -165,11 +165,9 @@ void main() {
     expect(find.text('home'), findsOneWidget);
   });
 
-  testWidgets('recovery key screen requires typing the last group back', (
-    t,
-  ) async {
+  testWidgets('phrase screen shows 24 words, then checks 3 of them', (t) async {
     var result = false;
-    const key = 'AAAA-BBBB-CCCD';
+    final words = [for (var i = 1; i <= 24; i++) 'w$i'];
     await t.pumpWidget(
       MaterialApp(
         home: Builder(
@@ -179,7 +177,10 @@ void main() {
                 result =
                     await Navigator.of(ctx).push<bool>(
                       MaterialPageRoute(
-                        builder: (_) => const RecoveryKeyShow(keyText: key),
+                        builder: (_) => PhraseShowScreen(
+                          words: words,
+                          checkPositions: const [2, 10, 24],
+                        ),
                       ),
                     ) ??
                     false;
@@ -192,15 +193,25 @@ void main() {
     );
     await t.tap(find.text('go'));
     await t.pumpAndSettle();
-    expect(find.text('3. CCCD'), findsOneWidget);
-    final save = find.byKey(const Key('recovery-save'));
-    expect(t.widget<FilledButton>(save).onPressed, isNull);
-    await t.enterText(find.byKey(const Key('recovery-confirm')), 'cccx');
+    expect(find.text('w24'), findsOneWidget);
+    expect(find.text('24'), findsOneWidget);
+    await t.tap(find.byKey(const Key('phrase-written')));
+    await t.pumpAndSettle();
+    expect(
+      find.text('w24'),
+      findsNothing,
+      reason: 'words hidden while checking',
+    );
+    final done = find.byKey(const Key('phrase-confirm'));
+    expect(t.widget<FilledButton>(done).onPressed, isNull);
+    await t.enterText(find.byKey(const Key('confirm-word-2')), 'w2');
+    await t.enterText(find.byKey(const Key('confirm-word-10')), 'W10 ');
+    await t.enterText(find.byKey(const Key('confirm-word-24')), 'w23');
     await t.pump();
-    expect(t.widget<FilledButton>(save).onPressed, isNull);
-    await t.enterText(find.byKey(const Key('recovery-confirm')), 'cccd');
+    expect(t.widget<FilledButton>(done).onPressed, isNull);
+    await t.enterText(find.byKey(const Key('confirm-word-24')), 'w24');
     await t.pump();
-    await t.tap(save);
+    await t.tap(done);
     await t.pumpAndSettle();
     expect(result, isTrue);
   });
