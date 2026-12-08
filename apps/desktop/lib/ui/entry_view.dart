@@ -130,12 +130,20 @@ class _EntryViewState extends State<EntryView> {
     final loc = await getSaveLocation(suggestedName: e.label);
     if (loc == null) return;
     await _withPlaintext((pt) async {
-      final f = File(loc.path);
-      f.writeAsBytesSync(pt, flush: true);
-      if (!Platform.isWindows) {
-        await Process.run('chmod', ['600', f.path]);
+      // The save dialog already asked before replacing a file. Mode 0600
+      // is set before any byte is written.
+      try {
+        writeSecretFile(loc.path, pt, force: true);
+      } on Exception catch (err) {
+        final msg = err is FileSystemException
+            ? '${err.message}: ${err.path}'
+            : '$err';
+        if (mounted) toast(context, 'Could not save: $msg', error: true);
+        return;
       }
-      if (mounted) toast(context, 'Saved to ${f.path} (readable only by you).');
+      if (mounted) {
+        toast(context, 'Saved to ${loc.path} (readable only by you).');
+      }
     });
   }
 
@@ -166,6 +174,7 @@ class _EntryViewState extends State<EntryView> {
             key: const Key('confirm-delete'),
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
               minimumSize: const Size(64, 44),
             ),
             onPressed: () => Navigator.pop(d, true),
