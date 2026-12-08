@@ -8,6 +8,7 @@ import 'package:qr/qr.dart';
 import 'package:rps_core/io.dart';
 import 'package:rps_core/rps_core.dart';
 
+import 'host.dart';
 import 'sinks.dart';
 import 'style.dart';
 import 'store.dart';
@@ -140,7 +141,8 @@ Future<int> runRps(
     return cmd == null && a['help'] != true ? Exit.usage : Exit.ok;
   }
   final store = HostStore.fromEnv(env);
-  final addrOverride = _Net(
+  final host = RpsHost(
+    store,
     addr: (a['addr'] as String?) ?? env['RPS_KEEPER_ADDR'],
     relay: (a['relay'] as String?) ?? env['RPS_RELAY'],
     handshake: Duration(
@@ -150,36 +152,29 @@ Future<int> runRps(
   try {
     switch (cmd.name) {
       case 'pair':
-        return await _pair(store, cmd, addrOverride);
+        return await _pair(host, cmd);
       case 'ping':
-        return await _withKeeper(store, addrOverride, (c, k) async {
-          final r = await c.request(Op.ping, {});
-          stdout.writeln(
-            '${r.json['name']} reachable (protocol v${r.json['version']})',
-          );
-          final rec = r.json['recovery'];
-          stdout.writeln(
-            rec == null
-                ? 'Recovery phrase: not set up yet (finish setup on the phone)'
-                : 'Recovery phrase: set up (fingerprint $rec)',
-          );
-          if (r.json['restoring'] == true) {
-            stdout.writeln('Phone is waiting for `rps restore`.');
-          }
-          return Exit.ok;
-        });
+        final st = await host.ping();
+        stdout.writeln('${st.name} reachable (protocol v${st.version})');
+        stdout.writeln(
+          st.recovery == null
+              ? 'Recovery phrase: not set up yet (finish setup on the phone)'
+              : 'Recovery phrase: set up (fingerprint ${st.recovery})',
+        );
+        if (st.restoring) stdout.writeln('Phone is waiting for `rps restore`.');
+        return Exit.ok;
       case 'ls':
         return _ls(store, cmd);
       case 'add':
-        return await _add(store, cmd, addrOverride);
+        return await _add(host, cmd);
       case 'get':
-        return await _get(store, cmd, addrOverride);
+        return await _get(host, cmd);
       case 'show':
-        return await _show(store, cmd, addrOverride);
+        return await _show(host, cmd);
       case 'totp':
-        return await _totp(store, cmd, addrOverride);
+        return await _totp(host, cmd);
       case 'rm':
-        return await _rm(store, cmd, addrOverride);
+        return await _rm(host, cmd);
       case 'keeper':
         return _keeperCmd(store, cmd);
       case 'backup':
@@ -187,19 +182,31 @@ Future<int> runRps(
       case 'restore-backup':
         return _restoreBackup(store, cmd);
       case 'add-recovery':
-        return await _addRecovery(store, addrOverride);
+        return await _addRecovery(host);
       case 'restore':
-        return await _restore(store, addrOverride);
+        return await _restore(host);
     }
     return Exit.usage;
   } on _Usage catch (e) {
     stderr.writeln('rps: ${e.message}');
     return Exit.usage;
+  } on HostException catch (e) {
+    switch (e.kind) {
+      case HostError.notPaired:
+        stderr.writeln('rps: ${e.message}');
+        return Exit.notPaired;
+      case HostError.invalid:
+        stderr.writeln('rps: ${e.message}');
+        return Exit.usage;
+      default:
+        stderr.writeln(red('rps: ${e.message}'));
+        return Exit.error;
+    }
   } on _Fail catch (e) {
     stderr.writeln(red('rps: ${e.message}'));
     return Exit.error;
   } on RpsError catch (e) {
-    stderr.writeln(red('rps: ${_explain(e)}'));
+    stderr.writeln(red('rps: ${explainRpsError(e)}'));
     return e.code == ErrorCode.denied ? Exit.denied : Exit.error;
   } on StoreException catch (e) {
     stderr.writeln('rps: $e');
@@ -231,16 +238,6 @@ Future<int> runRps(
   }
 }
 
-String _explain(RpsError e) => switch (e.code) {
-  ErrorCode.denied => 'denied on the phone',
-  ErrorCode.rateLimited => 'rate limited by the phone: ${e.message}',
-  ErrorCode.unknownEntry => 'the phone does not know this entry (deleted there?). `rps rm --local` drops the local copy',
-  ErrorCode.mismatch =>
-    'the stored blob does not match this entry (tampered or corrupt)',
-  ErrorCode.policy => e.message,
-  _ => '${e.code}: ${e.message}',
-};
-
 String? _arg(ArgResults c, String what) {
   if (c.rest.isEmpty) return null;
   if (c.rest.length > 1) {
@@ -253,165 +250,30 @@ String _need(ArgResults c, String what) =>
     _arg(c, what) ?? (throw _Usage('missing $what'));
 
 /// How to reach the keeper: relay by default, direct TCP for development.
-class _Net {
-  final String? addr;
-  final String? relay;
 
-  /// How long to wait for the phone's handshake reply, per attempt.
-  final Duration handshake;
-  const _Net({
-    this.addr,
-    this.relay,
-    this.handshake = const Duration(seconds: 15),
-  });
-}
-
-Future<int> _withKeeper(
-  HostStore store,
-  _Net net,
-  Future<int> Function(RpsClient, KeeperInfo) f,
-) async {
-  final k = store.keeper;
-  if (k == null || (!k.viaRelay && k.address == null && net.addr == null)) {
-    stderr.writeln(
-      'rps: not paired. Run `rps pair` and scan the QR with the phone.',
-    );
-    return Exit.notPaired;
-  }
-  if (!k.viaRelay && net.addr == null) {
-    stderr.writeln(
-      'rps: this pairing is from an older version (direct Wi-Fi). '
-      'Run `rps pair` again to switch to the relay.',
-    );
-    return Exit.notPaired;
-  }
-  final (hostKey, _) = await store.hostIdentity();
-  final RpsClient c;
-  NtfyRelay? relay;
-  if (net.addr != null) {
-    final (h, p) = parseAddress(net.addr!);
-    c = await RpsClient.connect(
-      await connectTcp(h, p),
-      hostKey: hostKey,
-      keeperPub: k.pub,
-    );
-  } else {
-    relay = NtfyRelay(net.relay ?? k.relay!);
-    c = await _connectRelay(relay, k, hostKey, net.handshake);
-  }
-  try {
-    return await f(c, k);
-  } finally {
-    await c.close();
-    relay?.close();
-  }
-}
-
-/// One retry with a fresh session: the public relay keeps no copies, so a
-/// message sent while the phone was reconnecting is simply gone.
-Future<RpsClient> _connectRelay(
-  NtfyRelay relay,
-  KeeperInfo k,
-  NoiseKeyPair hostKey,
-  Duration handshake,
-) async {
-  for (var attempt = 0; ; attempt++) {
-    try {
-      return await RpsClient.connect(
-        await relayConnect(relay, outTopic: k.h2k!, inTopic: k.k2h!),
-        hostKey: hostKey,
-        keeperPub: k.pub,
-        timeout: handshake,
-      );
-    } on TimeoutException {
-      if (attempt >= 1) {
-        throw _Fail(
-          'the phone did not answer. Is RPS Keeper running and online? '
-          '(It needs internet access; any network works. If its status '
-          'line says the relay refused a reply, the relay hit a limit.)',
-        );
-      }
-    } on FramingException {
-      if (attempt >= 1) rethrow;
-    }
-  }
-}
-
-Future<int> _pair(HostStore store, ArgResults c, _Net net) async {
-  final (hostKey, savedName) = await store.hostIdentity(
-    defaultName: c['name'] as String?,
-  );
-  var name = savedName;
-  if (c['name'] != null && c['name'] != savedName) {
-    name = c['name'] as String;
-    await store.setHostName(name);
-  }
+Future<int> _pair(RpsHost host, ArgResults c) async {
   if (c.rest.isNotEmpty) {
     throw _Usage(
       'pairing changed: run `rps pair` and scan the QR it shows with the phone',
     );
   }
-  final relayUrl = net.relay ?? defaultRelay;
-  final relay = NtfyRelay(relayUrl);
-  final invite = PairInvite.generate(relay: relayUrl);
-  final waiter = await InviteWaiter.open(relay, invite);
-  try {
-    stdout.writeln(terminalQr(invite.toQr()));
-    stdout.writeln(
-      'On the phone: RPS Keeper > Pair computer, and scan this.\n'
-      'No camera? Type the code instead:  ${bold(formatPairCode(invite.code))}',
-    );
-    if (relayUrl != defaultRelay) stdout.writeln('Relay: $relayUrl');
-    stdout.writeln(dim('Works once, for 2 minutes. Waiting for the phone...'));
-    await stdout.flush();
-
-    final h2k = randomRelayTopic(), k2h = randomRelayTopic();
-    final keys = StreamIterator(waiter.keeperKeys);
-    final deadline = DateTime.now().add(pairingTtl);
-    while (true) {
-      final left = deadline.difference(DateTime.now());
-      if (left.isNegative ||
-          !await keys.moveNext().timeout(left, onTimeout: () => false)) {
-        throw _Fail('no phone scanned the code within 2 minutes.');
-      }
-      final pub = keys.current;
-      try {
-        final (client, r) = await RpsClient.pair(
-          await relayConnect(
-            relay,
-            outTopic: waiter.outTopic,
-            inTopic: waiter.inTopic,
-          ),
-          hostKey: hostKey,
-          keeperPub: pub,
-          psk: await invite.psk(),
-          hostName: name,
-          helloExtra: {
-            'relay': {'h2k': h2k, 'k2h': k2h},
-          },
-          onMatchCode: (m) => waitingFor('Confirm "$name" on the phone', m),
-        );
-        await client.close();
-        final keeperName = '${r.json['name'] ?? 'phone'}';
-        store.keeper = KeeperInfo(
-          keeperName,
-          pub,
-          relay: relayUrl,
-          h2k: h2k,
-          k2h: k2h,
-        );
-        stdout.writeln('Paired with $keeperName.');
-        return Exit.ok;
-      } on RpsError {
-        rethrow; // declined on the phone
-      } catch (_) {
-        // Not our phone (wrong key or a stray message): keep waiting.
-      }
-    }
-  } finally {
-    await waiter.close();
-    relay.close();
-  }
+  late String name;
+  final p = await host.pair(
+    name: c['name'] as String?,
+    onMatchCode: (m) => waitingFor('Confirm "$name" on the phone', m),
+  );
+  name = (await host.store.hostIdentity()).$2;
+  stdout.writeln(terminalQr(p.qr));
+  stdout.writeln(
+    'On the phone: RPS Keeper > Pair computer, and scan this.\n'
+    'No camera? Type the code instead:  ${bold(p.code)}',
+  );
+  if (p.relayUrl != defaultRelay) stdout.writeln('Relay: ${p.relayUrl}');
+  stdout.writeln(dim('Works once, for 2 minutes. Waiting for the phone...'));
+  await stdout.flush();
+  final phone = await p.done;
+  stdout.writeln('Paired with $phone.');
+  return Exit.ok;
 }
 
 /// QR for the terminal, two modules per character row. Forces black on
@@ -524,56 +386,40 @@ Future<Uint8List> _readSecret(ArgResults c, SecretType type) async {
   return Uint8List.fromList(utf8.encode(s1));
 }
 
-Future<int> _add(HostStore store, ArgResults c, _Net addrOverride) async {
+Future<int> _add(RpsHost host, ArgResults c) async {
   final label = _need(c, 'label');
   final type = typeFromWire(c['type']);
-  if (store.index.any((e) => e.label.toLowerCase() == label.toLowerCase())) {
+  if (host.store.index.any(
+    (e) => e.label.toLowerCase() == label.toLowerCase(),
+  )) {
     throw _Usage('an entry named "$label" already exists');
   }
   final secret = await _readSecret(c, type);
   if (secret.isEmpty) throw _Usage('empty secret');
-  return _withKeeper(store, addrOverride, (client, k) async {
-    final RpsMessage r;
-    try {
-      // Encrypted on this computer; the phone only wraps the key.
-      r = await client.createEntry(
-        {
-          'type': typeToWire(type),
-          'label': label,
-          if (c['phone-only'] == true) 'release': 'phone_only',
-          'reason': ?c['reason'],
-        },
-        body: secret,
-        onMatchCode: (code) => waitingFor('Approve on ${k.name}', code),
-      );
-    } finally {
-      secret.fillRange(0, secret.length, 0);
-    }
-    final id = r.json['entry_id'] as String;
-    store.addEntry(
-      IndexEntry(
-        id: id,
-        label: label,
-        type: type,
-        url: c['url'] as String?,
-        tags: (c['tag'] as List<String>),
-        created: DateTime.now(),
-        release: releaseFromWire(r.json['release']),
-      ),
-      r.body,
-    );
-    stdout.writeln('Saved "$label" (${id.substring(0, 8)}).');
-    // stderr: keeps `rps add` output on stdout scriptable.
-    stderr.writeln(
-      'Not in a backup yet. If this computer is lost, so is this entry: '
-      '`rps backup <file>`.',
-    );
-    return Exit.ok;
-  });
+  final e = await host.add(
+    label: label,
+    type: type,
+    secret: secret,
+    url: c['url'] as String?,
+    tags: c['tag'] as List<String>,
+    phoneOnly: c['phone-only'] == true,
+    reason: c['reason'] as String?,
+    onMatchCode: (code) => waitingFor('Approve on ${host.phone!.name}', code),
+  );
+  stdout.writeln('Saved "$label" (${e.id.substring(0, 8)}).');
+  // stderr: keeps `rps add` output on stdout scriptable.
+  stderr.writeln(
+    'Not in a backup yet. If this computer is lost, so is this entry: '
+    '`rps backup <file>`.',
+  );
+  return Exit.ok;
 }
 
-Future<int> _get(HostStore store, ArgResults c, _Net addrOverride) async {
-  final e = store.resolve(_need(c, 'label'));
+MatchCode _approve(RpsHost host, IndexEntry e) =>
+    (code) => waitingFor('Approve "${e.label}" on ${host.phone!.name}', code);
+
+Future<int> _get(RpsHost host, ArgResults c) async {
+  final e = host.store.resolve(_need(c, 'label'));
   final sinks = ['stdout', 'clip', 'type'].where((s) => c[s] == true).toList();
   if (c['out'] != null) sinks.add('out');
   if (sinks.length > 1) {
@@ -597,89 +443,74 @@ Future<int> _get(HostStore store, ArgResults c, _Net addrOverride) async {
       '"${e.label}" is phone-only; it will be shown on the phone.',
     );
   }
-  final blob = store.readBlob(e.id);
-  return _withKeeper(store, addrOverride, (client, k) async {
-    final r = await client.revealEntry(
-      {'entry_id': e.id, 'mode': 'host', 'reason': ?c['reason']},
-      body: blob,
-      onMatchCode: (code) =>
-          waitingFor('Approve "${e.label}" on ${k.name}', code),
-    );
-    if (r.json['shown_on_phone'] == true) {
-      stdout.writeln('Shown on ${k.name} (phone-only entry).');
-      return Exit.ok;
-    }
-    final pt = r.body;
-    try {
-      switch (sink) {
-        case 'stdout':
-          stdout.add(pt);
-          await stdout.flush();
-        case 'clip':
-          await copyToClipboard(pt);
-        case 'type':
-          await typeKeys(pt);
-        case 'out':
-          writeSecretFile(c['out'] as String, pt, force: c['force'] == true);
-          stderr.writeln('Wrote ${c['out']} (0600).');
-      }
-    } finally {
-      pt.fillRange(0, pt.length, 0);
-    }
+  final r = await host.reveal(
+    e,
+    reason: c['reason'] as String?,
+    onMatchCode: _approve(host, e),
+  );
+  final pt = r.plaintext;
+  if (pt == null) {
+    stdout.writeln('Shown on ${r.phoneName} (phone-only entry).');
     return Exit.ok;
-  });
+  }
+  try {
+    switch (sink) {
+      case 'stdout':
+        stdout.add(pt);
+        await stdout.flush();
+      case 'clip':
+        await copyToClipboard(pt);
+      case 'type':
+        await typeKeys(pt);
+      case 'out':
+        writeSecretFile(c['out'] as String, pt, force: c['force'] == true);
+        stderr.writeln('Wrote ${c['out']} (0600).');
+    }
+  } finally {
+    pt.fillRange(0, pt.length, 0);
+  }
+  return Exit.ok;
 }
 
-/// `rps show`: the phone decrypts and sends the plaintext back, and it is
-/// shown in the terminal (alternate screen, cleared after Enter or 30 s, so
-/// it stays out of scrollback). `--show-on-phone`: the phone displays it and
-/// sends nothing. TOTP seeds and phone-only entries always go to the phone.
-Future<int> _show(HostStore store, ArgResults c, _Net addrOverride) async {
-  final e = store.resolve(_need(c, 'label'));
-  var onPhone = c['show-on-phone'] == true;
+/// `rps show`: decrypted here and shown in the terminal (alternate screen,
+/// cleared after Enter or 30 s, so it stays out of scrollback).
+/// `--show-on-phone`: the phone displays it and sends nothing. TOTP seeds and
+/// phone-only entries always go to the phone.
+Future<int> _show(RpsHost host, ArgResults c) async {
+  final e = host.store.resolve(_need(c, 'label'));
+  final onPhone = c['show-on-phone'] == true;
   if (!onPhone && e.type == SecretType.totp) {
     stderr.writeln(
       'The seed of "${e.label}" never leaves the phone; showing it there. '
       '(For a code: rps totp ${e.label})',
     );
-    onPhone = true;
-  }
-  if (!onPhone && e.release == Release.phoneOnly) {
+  } else if (!onPhone && e.release == Release.phoneOnly) {
     stderr.writeln(
       '"${e.label}" is phone-only; it will be shown on the phone.',
     );
-    onPhone = true;
-  }
-  if (!onPhone && !_isText(e.type)) {
+  } else if (!onPhone && !_isText(e.type)) {
     throw _Usage(
       '"${e.label}" is a ${typeToWire(e.type)}; use `rps get --out FILE` '
       'or `rps show --show-on-phone`',
     );
   }
-  final blob = store.readBlob(e.id);
-  return _withKeeper(store, addrOverride, (client, k) async {
-    final r = await client.revealEntry(
-      {
-        'entry_id': e.id,
-        'mode': onPhone ? 'phone' : 'host',
-        'reason': ?c['reason'],
-      },
-      body: blob,
-      onMatchCode: (code) =>
-          waitingFor('Approve "${e.label}" on ${k.name}', code),
-    );
-    if (onPhone || r.json['shown_on_phone'] == true) {
-      stdout.writeln('Shown on ${k.name}.');
-      return Exit.ok;
-    }
-    final pt = r.body;
-    try {
-      await showInTerminal(e.label, pt);
-    } finally {
-      pt.fillRange(0, pt.length, 0);
-    }
+  final r = await host.reveal(
+    e,
+    onPhone: onPhone,
+    reason: c['reason'] as String?,
+    onMatchCode: _approve(host, e),
+  );
+  final pt = r.plaintext;
+  if (pt == null) {
+    stdout.writeln('Shown on ${r.phoneName}.');
     return Exit.ok;
-  });
+  }
+  try {
+    await showInTerminal(e.label, pt);
+  } finally {
+    pt.fillRange(0, pt.length, 0);
+  }
+  return Exit.ok;
 }
 
 /// How long `rps show` leaves a secret on screen.
@@ -725,53 +556,44 @@ Future<void> showInTerminal(String label, List<int> secret) async {
   await stdout.flush();
 }
 
-Future<int> _totp(HostStore store, ArgResults c, _Net addrOverride) async {
-  final e = store.resolve(_need(c, 'label'));
+Future<int> _totp(RpsHost host, ArgResults c) async {
+  final e = host.store.resolve(_need(c, 'label'));
   if (e.type != SecretType.totp) {
     throw _Usage('"${e.label}" is not a TOTP entry');
   }
-  final blob = store.readBlob(e.id);
-  return _withKeeper(store, addrOverride, (client, k) async {
-    final r = await client.request(
-      Op.totp,
-      {'entry_id': e.id, 'reason': ?c['reason']},
-      body: blob,
-      onMatchCode: (code) =>
-          waitingFor('Approve "${e.label}" on ${k.name}', code),
+  final t = await host.totp(
+    e,
+    reason: c['reason'] as String?,
+    onMatchCode: _approve(host, e),
+  );
+  if (c['clip'] == true) {
+    stderr.writeln('Valid for ${t.validFor}s.');
+    await copyToClipboard(
+      Uint8List.fromList(utf8.encode(t.code)),
+      clearAfter: Duration(seconds: t.validFor),
     );
-    final code = r.json['code'] as String;
-    if (c['clip'] == true) {
-      stderr.writeln('Valid for ${r.json['valid_for']}s.');
-      await copyToClipboard(
-        Uint8List.fromList(utf8.encode(code)),
-        clearAfter: Duration(seconds: (r.json['valid_for'] as num).toInt()),
-      );
-    } else {
-      stdout.writeln(code);
-      stderr.writeln('Valid for ${r.json['valid_for']}s.');
-    }
-    return Exit.ok;
-  });
+  } else {
+    stdout.writeln(t.code);
+    stderr.writeln('Valid for ${t.validFor}s.');
+  }
+  return Exit.ok;
 }
 
-Future<int> _rm(HostStore store, ArgResults c, _Net addrOverride) async {
-  final e = store.resolve(_need(c, 'label'));
-  return _withKeeper(store, addrOverride, (client, k) async {
-    try {
-      await client.request(
-        Op.delete,
-        {'entry_id': e.id},
-        onMatchCode: (code) =>
-            waitingFor('Confirm deleting "${e.label}" on ${k.name}', code),
-      );
-    } on RpsError catch (err) {
-      if (err.code != ErrorCode.unknownEntry || c['local'] != true) rethrow;
-      stderr.writeln('Phone did not know it; removing local copy only.');
-    }
-    store.removeEntry(e.id);
-    stdout.writeln('Deleted "${e.label}".');
-    return Exit.ok;
-  });
+Future<int> _rm(RpsHost host, ArgResults c) async {
+  final e = host.store.resolve(_need(c, 'label'));
+  final onPhone = await host.delete(
+    e,
+    localIfUnknown: c['local'] == true,
+    onMatchCode: (code) => waitingFor(
+      'Confirm deleting "${e.label}" on ${host.phone!.name}',
+      code,
+    ),
+  );
+  if (!onPhone) {
+    stderr.writeln('Phone did not know it; removing local copy only.');
+  }
+  stdout.writeln('Deleted "${e.label}".');
+  return Exit.ok;
 }
 
 int _keeperCmd(HostStore store, ArgResults c) {
@@ -823,115 +645,48 @@ int _restoreBackup(HostStore store, ArgResults c) {
   return Exit.ok;
 }
 
-/// Runs [f]; when the phone says to slow down, waits and tries again.
-Future<T> _patient<T>(Future<T> Function() f) async {
-  for (var i = 0; ; i++) {
-    try {
-      return await f();
-    } on RpsError catch (e) {
-      if (e.code != ErrorCode.rateLimited || i >= 5) rethrow;
-      final s =
-          int.tryParse(
-            RegExp(r'(\d+)s').firstMatch(e.message)?.group(1) ?? '',
-          ) ??
-          60;
-      stderr.writeln('Phone asks to slow down; waiting ${s}s...');
-      await Future<void>.delayed(Duration(seconds: s));
-    }
-  }
-}
-
-Future<int> _addRecovery(HostStore store, _Net addrOverride) async {
-  final todo = store.index
-      .where((e) => store.recoveryWrapOf(e) == null)
-      .toList();
-  if (todo.isEmpty) {
-    stdout.writeln('Every entry is covered by the recovery phrase.');
-    return Exit.ok;
-  }
-  return _withKeeper(store, addrOverride, (client, k) async {
-    stdout.writeln(
-      '${todo.length} entries to cover. Approve each on ${k.name} '
+Future<int> _addRecovery(RpsHost host) async {
+  final done = await host.addRecovery(
+    onStart: (n, phone) => stdout.writeln(
+      '$n entries to cover. Approve each on $phone '
       '(the phone keeps the key; only a wrap for the phrase comes back).',
-    );
-    for (final e in todo) {
-      final blob = store.readBlob(e.id);
-      final (_, n) = parseBlobHeader(blob);
-      final r = await _patient(
-        () => client.request(
-          Op.addRecovery,
-          {'entry_id': e.id},
-          body: Uint8List.sublistView(blob, 0, n),
-          onMatchCode: (code) =>
-              waitingFor('Approve "${e.label}" on ${k.name}', code),
-        ),
-      );
-      store.updateEntry(e.withRecoveryWrap(r.body));
-      stdout.writeln('  covered: ${e.label}');
-    }
+    ),
+    onMatchCode: (e, code) => _approve(host, e)(code),
+    onWait: (s) => stderr.writeln('Phone asks to slow down; waiting ${s}s...'),
+    onCovered: (e) => stdout.writeln('  covered: ${e.label}'),
+  );
+  if (done.isEmpty) {
+    stdout.writeln('Every entry is covered by the recovery phrase.');
+  } else {
     stdout.writeln('Done. Run `rps backup <file>` to save the new state.');
-    return Exit.ok;
-  });
+  }
+  return Exit.ok;
 }
 
-Future<int> _restore(HostStore store, _Net addrOverride) async {
-  final entries = store.index;
-  if (entries.isEmpty) {
-    throw _Usage(
-      'no entries here; on a new computer `rps restore-backup` first',
-    );
-  }
-  return _withKeeper(store, addrOverride, (client, k) async {
-    final ping = await client.request(Op.ping, {});
-    if (ping.json['restoring'] != true) {
-      throw _Fail(
-        '${k.name} is not restoring. On the new phone choose "Restore with '
-        'recovery phrase" and type the 24 words, then run this again.',
-      );
-    }
-    stdout.writeln(
-      'Moving ${entries.length} entries onto ${k.name}. Approve each there.',
-    );
-    var moved = 0;
-    final skipped = <String>[];
-    for (final e in entries) {
-      final wrap = store.recoveryWrapOf(e);
-      if (wrap == null) {
-        skipped.add('${e.label} (not covered by the recovery phrase)');
-        continue;
-      }
-      try {
-        await client.request(
-          Op.restore,
-          {
-            'entry_id': e.id,
-            'label': e.label,
-            'type': typeToWire(e.type),
-            if (e.release == Release.phoneOnly) 'release': 'phone_only',
-          },
-          body: wrap,
-          onMatchCode: (code) =>
-              waitingFor('Approve "${e.label}" on ${k.name}', code),
-        );
-        moved++;
-        stdout.writeln('  restored: ${e.label}');
-      } on RpsError catch (err) {
-        if (err.message == 'exists') {
+Future<int> _restore(RpsHost host) async {
+  final skipped = <String>[];
+  final res = await host.restore(
+    onStart: (n, phone) =>
+        stdout.writeln('Moving $n entries onto $phone. Approve each there.'),
+    onMatchCode: (e, code) => _approve(host, e)(code),
+    onEntry: (e, o) {
+      switch (o) {
+        case RestoreOutcome.restored:
+          stdout.writeln('  restored: ${e.label}');
+        case RestoreOutcome.alreadyThere:
           stdout.writeln('  already there: ${e.label}');
-        } else if (err.code == ErrorCode.mismatch) {
+        case RestoreOutcome.notCovered:
+          skipped.add('${e.label} (not covered by the recovery phrase)');
+        case RestoreOutcome.otherPhrase:
           skipped.add('${e.label} (wrapped to a different recovery phrase)');
-        } else {
-          rethrow;
-        }
       }
-    }
-    stdout.writeln('Restored $moved of ${entries.length}.');
-    for (final s in skipped) {
-      stdout.writeln('  not restored: $s');
-    }
-    if (skipped.isEmpty) {
-      stdout.writeln('Tap Finish on the phone.');
-    }
-    return skipped.isEmpty ? Exit.ok : Exit.error;
-  });
+    },
+  );
+  final moved = res.values.where((o) => o == RestoreOutcome.restored).length;
+  stdout.writeln('Restored $moved of ${res.length}.');
+  for (final s in skipped) {
+    stdout.writeln('  not restored: $s');
+  }
+  if (skipped.isEmpty) stdout.writeln('Tap Finish on the phone.');
+  return skipped.isEmpty ? Exit.ok : Exit.error;
 }
