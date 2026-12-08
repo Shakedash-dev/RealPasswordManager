@@ -664,7 +664,6 @@ void main() {
         final r = await rps(['add', ...a], stdinText: secrets[a.first]);
         expect(r.exitCode, 0, reason: '${a.first}: ${r.stderr}');
       }
-      final totpBefore = out(await rps(['totp', 'AWS']));
       final bak = '${tmp.path}/w-${DateTime.now().microsecondsSinceEpoch}';
       expect((await rps(['backup', bak])).exitCode, 0);
 
@@ -714,12 +713,15 @@ void main() {
         expect(f.stdout, big, reason: 'large multi-chunk file');
         final t = out(await rps(['totp', 'AWS'], rpsHome: h));
         expect(t, matches(RegExp(r'^\d{6}')));
-        // Same seed: same code within the same 30 s window (or the next).
-        expect(
-          t.substring(0, 6) == totpBefore.substring(0, 6) ||
-              DateTime.now().second % 30 < 5,
-          isTrue,
-        );
+        // Same seed as before the loss: the code matches one computed here
+        // from it for the windows around now.
+        final params = TotpParams.parse(secrets['AWS']!);
+        final now = DateTime.now();
+        final valid = {
+          for (final d in [-30, 0, 30])
+            (await totpAt(params, now.add(Duration(seconds: d)))).code,
+        };
+        expect(valid, contains(t.substring(0, 6)));
         // Phone-only stayed phone-only.
         final b = await rps(['get', 'Bank', '--stdout'], rpsHome: h);
         expect(out(b), isNot(contains('bank-pw')));
