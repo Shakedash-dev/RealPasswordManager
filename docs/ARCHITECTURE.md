@@ -39,7 +39,9 @@ Known residual risks (accepted, documented):
 
 ```
 packages/rps_core     pure Dart. Formats, envelope crypto, Noise, protocol, keeper logic. No I/O of its own.
-apps/host             Dart CLI `rps` + local store. Talks to keeper over TCP+Noise.
+packages/rps_ui       shared Flutter design: theme (cobalt, Red Hat fonts), widgets, Split Key logo.
+apps/host             local store + `RpsHost` (every host operation) + the `rps` CLI on top of it.
+apps/desktop          Flutter desktop app (Linux first; Windows, macOS built in CI) on the same `RpsHost`.
 apps/keeper           Flutter (Android first, iOS later). UI, pairing, approval, Keystore bridge.
 docs/                 this file
 ```
@@ -130,6 +132,22 @@ Types: `password`, `totp`, `note`, `seed_phrase`, `file`, `bytes`.
   Browser extension via native messaging is a later milestone.
 - `rps` never has a "list all secrets" command. `rps ls` lists labels only.
 
+### Desktop app
+
+Owner's decision, Dec 2026: the host gets a desktop app (Flutter desktop, Linux first, built for Windows and macOS too)
+and the CLI stays. Both call the same `RpsHost` API on the same store, so a computer is paired once for both (except on
+macOS, where the sandboxed app keeps its own store inside its container). The app adds no new protocol and no new
+trust: it never caches plaintext, decrypts one entry per approval, and wipes the buffer after use.
+
+- Reveal shows the password for 30 s; Copy puts it on the clipboard and clears it after 20 s if it is still there
+  (clipboard managers may keep their own history: outside our control).
+- Every phone round trip shows a full-window overlay with the match code the phone shows.
+- File entries are saved through the same 0600-before-write path as `rps get --out`.
+- The password generator uses `Random.secure()`, drops look-alike characters and keeps every enabled class.
+- `apps/host/tool/demo_phone.dart` is a development-only simulated phone (keys in process memory). Never ship it.
+
+Logo: Split Key (owner's decision, Dec 2026; may change later). Desktop and phone launcher icons use it.
+
 ## 8. Recovery (mandatory phrase + host backup)
 
 Owner's decision, Dec 2026 (replaces the optional recovery key): recovery works like a crypto wallet, and the
@@ -167,6 +185,7 @@ nothing on the host expects the phrase.
 | 5 | Keeper Flutter app, Keystore bridge, pairing, foreground service | analyze, widget tests, APK build; device test needs a real phone |
 | 6 | Recovery key, audit log, rate limits | tests |
 | 7 | UI/UX pass | screenshots, design review |
+| 8 | Desktop app, phone home + approval redesign | controller + widget tests against a software phone, real Linux binary under Xvfb, CI builds |
 
 ## 10. Future: groups and sharing (not v1, but v1 must not block it)
 
@@ -187,4 +206,5 @@ Sketch, so v1 formats leave room:
 
 Real Android Keystore + biometric behaviour, StrongBox, foreground service survival under Doze, FLAG_SECURE on the secret
 screens. Those need a physical phone.
+The Windows and macOS desktop builds are compiled in CI but have not been run (no such machines here).
 Code is written against documented APIs and kept thin so the untested surface is small.
