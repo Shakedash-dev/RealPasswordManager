@@ -59,7 +59,14 @@ class Rig {
   late final NoiseKeyPair keeperKey;
   int persisted = 0;
 
-  static Future<Rig> create({KeeperState? state, SoftwareVault? vault}) async {
+  /// The phone's recovery phrase, set up as onboarding would.
+  late final RecoveryPhrase phrase;
+
+  static Future<Rig> create({
+    KeeperState? state,
+    SoftwareVault? vault,
+    bool withPhrase = true,
+  }) async {
     final r = Rig();
     r.keeperKey = await NoiseKeyPair.generate();
     r.vault = vault ?? SoftwareVault(approve: (_) async => r.approve);
@@ -72,6 +79,10 @@ class Rig {
       now: r.clock.call,
       onStateChanged: (_) async => r.persisted++,
     );
+    r.phrase = RecoveryPhrase.generate();
+    if (withPhrase && r.keeper.state.recoveryPub == null) {
+      await r.keeper.setRecoveryKey((await r.phrase.keyPair()).pk);
+    }
     return r;
   }
 

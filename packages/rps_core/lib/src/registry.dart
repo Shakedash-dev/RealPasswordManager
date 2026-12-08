@@ -50,6 +50,12 @@ class EntryRecord {
   final DateTime created;
   final String createdBy; // host static pub hex
 
+  /// The DEK wrapped by this phone's Keystore key, kept here for entries
+  /// restored from the recovery phrase: the blob on the computer still
+  /// carries the old phone's wrap, and is not rewritten. Null = use the
+  /// blob's header.
+  final Uint8List? wrappedDek;
+
   EntryRecord({
     required this.id,
     required this.label,
@@ -57,6 +63,7 @@ class EntryRecord {
     required this.policy,
     required this.created,
     required this.createdBy,
+    this.wrappedDek,
   });
 
   String get idHex => hexEncode(id);
@@ -71,6 +78,7 @@ class EntryRecord {
     'policy': policy.toJson(),
     'created': created.toUtc().toIso8601String(),
     'created_by': createdBy,
+    if (wrappedDek != null) 'wrapped_dek': hexEncode(wrappedDek!),
   };
 
   static EntryRecord fromJson(Map<String, dynamic> j) => EntryRecord(
@@ -80,6 +88,9 @@ class EntryRecord {
     policy: Policy.fromJson((j['policy'] as Map).cast()),
     created: DateTime.parse(j['created'] as String),
     createdBy: j['created_by'] as String,
+    wrappedDek: j['wrapped_dek'] == null
+        ? null
+        : hexDecode(j['wrapped_dek'] as String),
   );
 }
 

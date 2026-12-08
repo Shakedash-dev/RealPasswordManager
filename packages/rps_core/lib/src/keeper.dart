@@ -7,6 +7,7 @@ import 'package:cryptography/cryptography.dart';
 import 'audit.dart';
 import 'blob.dart';
 import 'framing.dart';
+import 'hpke.dart';
 import 'noise.dart';
 import 'pair_code.dart';
 import 'protocol.dart';
@@ -131,6 +132,11 @@ class Keeper {
   final _lastPrompt = <String, DateTime>{};
   final _hostRates = <String, _HostRate>{};
   Future<void> _promptLock = Future.value();
+  HpkeKeyPair? _restoreKey;
+  DateTime? _restoreUntil;
+
+  /// How long a restore session stays open after the phrase is entered.
+  static const restoreWindow = Duration(minutes: 30);
 
   Keeper({
     required this.name,
@@ -226,18 +232,46 @@ class Keeper {
     );
   }
 
-  /// Sets or clears the recovery public key. Affects blobs created later.
-  Future<void> setRecoveryKey(Uint8List? pub) async {
-    if (pub != null && pub.length != 32) {
-      throw ArgumentError('bad recovery key');
+  /// Sets the recovery public key (from the phrase made at setup). Required
+  /// before any entry can be created; cannot be cleared, and cannot be
+  /// replaced by a different key (older entries would no longer be covered).
+  Future<void> setRecoveryKey(Uint8List pub) async {
+    if (pub.length != 32) throw ArgumentError('bad recovery key');
+    final cur = state.recoveryPub;
+    if (cur != null) {
+      if (_eq(cur, pub)) return;
+      throw StateError('a different recovery phrase is already set');
     }
-    state.recoveryPub = pub == null ? null : Uint8List.fromList(pub);
-    _audit(
-      'recovery',
-      pub == null ? 'disabled' : 'enabled',
-      detail: pub == null ? null : await recoveryFingerprint(pub),
-    );
+    state.recoveryPub = Uint8List.fromList(pub);
+    _audit('recovery', 'enabled', detail: await recoveryFingerprint(pub));
     await _persist();
+  }
+
+  /// Restore onto a new phone: the user typed the phrase here. Holds the
+  /// recovery PRIVATE key in memory only, for [restoreWindow] or until
+  /// [endRestore], so a computer with the blobs can re-key them onto this
+  /// phone (`restore` op). Also sets the recovery public key.
+  Future<void> beginRestore(HpkeKeyPair key) async {
+    await setRecoveryKey(key.pk);
+    endRestore();
+    _restoreKey = HpkeKeyPair(Uint8List.fromList(key.sk), key.pk);
+    _restoreUntil = now().add(restoreWindow);
+    _audit('restore', 'started');
+  }
+
+  /// Wipes the recovery private key from memory.
+  void endRestore() {
+    final k = _restoreKey;
+    if (k == null) return;
+    wipe(k.sk);
+    _restoreKey = null;
+    _restoreUntil = null;
+    _audit('restore', 'ended');
+  }
+
+  bool get restoring {
+    if (_restoreKey != null && !now().isBefore(_restoreUntil!)) endRestore();
+    return _restoreKey != null;
   }
 
   /// Lifts per-host lockouts (user action on the phone).
@@ -447,7 +481,7 @@ class Keeper {
       final eid = req.json['entry_id'];
       final label =
           (eid is String ? state.entries[eid]?.label : null) ??
-          (op == Op.wrap && req.json['label'] is String
+          ((op == Op.wrap || op == Op.restore) && req.json['label'] is String
               ? req.json['label'] as String
               : null);
       RpsMessage resp;
@@ -522,6 +556,10 @@ class Keeper {
         return okResponse(id, {
           'name': name,
           'version': protocolVersion,
+          'recovery_pub': state.recoveryPub == null
+              ? null
+              : hexEncode(state.recoveryPub!),
+          'restoring': restoring,
           'recovery': state.recoveryPub == null
               ? null
               : await recoveryFingerprint(state.recoveryPub!),
@@ -532,6 +570,10 @@ class Keeper {
         return _unwrap(id, j, req.body, host);
       case Op.reveal:
         return _reveal(id, j, req.body, host);
+      case Op.addRecovery:
+        return _addRecovery(id, j, req.body, host);
+      case Op.restore:
+        return _restore(id, j, req.body, host);
       case Op.totp:
         return _totp(id, j, req.body, host);
       case Op.delete:
@@ -585,24 +627,29 @@ class Keeper {
     _lastPrompt[rec.idHex] = t;
   }
 
+  /// Unwraps the entry's DEK (one biometric). Caller wipes it.
+  Future<Uint8List> _unwrapDek(EntryRecord rec, BlobHeader h, Prompt p) async {
+    if (!await vault.containsKey(rec.alias)) {
+      throw RpsError(ErrorCode.internal, 'key missing on phone');
+    }
+    final raw = await vault.open(
+      rec.alias,
+      rec.wrappedDek ?? h.wrappedDek,
+      BlobHeader.wrapAad(rec.id),
+      p,
+    );
+    final dek = Uint8List.fromList(raw);
+    wipe(raw);
+    return dek;
+  }
+
   Future<Uint8List> _decrypt(
     EntryRecord rec,
     BlobHeader h,
     Uint8List blob,
     Prompt p,
   ) async {
-    if (!await vault.containsKey(rec.alias)) {
-      throw RpsError(ErrorCode.internal, 'key missing on phone');
-    }
-    final raw = await vault.open(
-      rec.alias,
-      h.wrappedDek,
-      BlobHeader.wrapAad(rec.id),
-      p,
-    );
-    // Own, writable copy: what the vault returns may be read-only.
-    final dek = Uint8List.fromList(raw);
-    wipe(raw);
+    final dek = await _unwrapDek(rec, h, p);
     try {
       return await openBlob(blob, dek);
     } on BlobFormatException {
@@ -629,6 +676,12 @@ class Keeper {
     }
     if (dek.length != 32) {
       throw RpsError(ErrorCode.badRequest, 'body must be a 32-byte key');
+    }
+    if (state.recoveryPub == null) {
+      throw RpsError(
+        ErrorCode.policy,
+        'set up the recovery phrase on the phone first',
+      );
     }
     var policy = Policy.defaultFor(type);
     // Host may only make policy stricter, never looser.
@@ -664,12 +717,11 @@ class Keeper {
         );
         state.entries[rec.idHex] = rec;
         await _persist();
-        final rp = state.recoveryPub;
         return okResponse(id, {
           'entry_id': rec.idHex,
           'type': typeToWire(type),
           'release': releaseToWire(policy.release),
-          'recovery_pub': rp == null ? null : hexEncode(rp),
+          'recovery_pub': hexEncode(state.recoveryPub!),
         }, Uint8List.fromList(wrapped));
       } catch (_) {
         await vault.deleteKey(rec.alias);
@@ -708,17 +760,7 @@ class Keeper {
       matchCode: j['_match'] as String?,
     );
     return _guarded(host, rec, () async {
-      if (!await vault.containsKey(rec.alias)) {
-        throw RpsError(ErrorCode.internal, 'key missing on phone');
-      }
-      final raw = await vault.open(
-        rec.alias,
-        h.wrappedDek,
-        BlobHeader.wrapAad(rec.id),
-        prompt,
-      );
-      final dek = Uint8List.fromList(raw);
-      wipe(raw);
+      final dek = await _unwrapDek(rec, h, prompt);
       return okResponse(id, {}, dek); // serve() wipes the body once sent
     });
   }
@@ -753,6 +795,137 @@ class Keeper {
         'release': releaseToWire(rec.policy.release),
       });
     });
+  }
+
+  /// Older entry, made before the recovery phrase existed: after approval,
+  /// returns HPKE(recovery_pub, DEK) for the host to keep next to the blob.
+  /// The DEK stays on the phone, so this works for TOTP and phone_only too.
+  Future<RpsMessage> _addRecovery(
+    Object? id,
+    Map<String, dynamic> j,
+    Uint8List header,
+    TrustedHost host,
+  ) async {
+    final rec = _lookup(j);
+    final h = _checkBlob(rec, header);
+    final rp = state.recoveryPub;
+    if (rp == null) {
+      throw RpsError(
+        ErrorCode.policy,
+        'set up the recovery phrase on the phone first',
+      );
+    }
+    final prompt = Prompt(
+      action: PromptAction.addRecovery,
+      label: rec.label,
+      type: rec.type,
+      hostName: host.name,
+      hostNote: _note(j),
+      matchCode: j['_match'] as String?,
+    );
+    return _guarded(host, null, () async {
+      final dek = await _unwrapDek(rec, h, prompt);
+      try {
+        return okResponse(id, {}, await recoveryWrapDek(rp, rec.id, dek));
+      } finally {
+        wipe(dek);
+      }
+    });
+  }
+
+  /// Restore session only (the user typed the phrase on THIS phone): opens
+  /// the entry's recovery wrap with the in-memory recovery key and wraps the
+  /// DEK under a new Keystore key (one biometric). Type, label and policy
+  /// come from the computer, and the prompt shows them for the user to check.
+  /// Not subject to the per-minute host limit: the phone started this.
+  Future<RpsMessage> _restore(
+    Object? id,
+    Map<String, dynamic> j,
+    Uint8List recoveryWrap,
+    TrustedHost host,
+  ) async {
+    if (!restoring) {
+      throw RpsError(
+        ErrorCode.policy,
+        'not restoring: enter the recovery phrase on the phone first',
+      );
+    }
+    final entryId = entryIdFromWire(j['entry_id']);
+    if (state.entries.containsKey(hexEncode(entryId))) {
+      throw RpsError(ErrorCode.badRequest, 'exists');
+    }
+    final type = typeFromWire(j['type']);
+    final label = j['label'];
+    if (label is! String || label.trim().isEmpty || label.length > _maxLabel) {
+      throw RpsError(ErrorCode.badRequest, 'bad label');
+    }
+    var policy = Policy.defaultFor(type);
+    if (j['release'] != null &&
+        releaseFromWire(j['release']) == Release.phoneOnly) {
+      policy = policy.copyWith(release: Release.phoneOnly);
+    }
+    final Uint8List dek;
+    try {
+      dek = await hpkeOpen(
+        _restoreKey!,
+        recoveryInfo,
+        BlobHeader.wrapAad(entryId),
+        recoveryWrap,
+      );
+    } on HpkeException {
+      throw RpsError(
+        ErrorCode.mismatch,
+        'not wrapped to this recovery phrase, or tampered',
+      );
+    }
+    final prompt = Prompt(
+      action: PromptAction.restore,
+      // Shown so the user can check what the computer claims.
+      label: policy.release == Release.phoneOnly
+          ? '${label.trim()} (phone only)'
+          : label.trim(),
+      type: type,
+      hostName: host.name,
+      matchCode: j['_match'] as String?,
+    );
+    try {
+      return await _exclusive(() async {
+        final rec = EntryRecord(
+          id: Uint8List.fromList(entryId),
+          label: label.trim(),
+          type: type,
+          policy: policy,
+          created: now(),
+          createdBy: host.pubHex,
+        );
+        await vault.createKey(rec.alias, policy.auth);
+        try {
+          final wrapped = await vault.seal(
+            rec.alias,
+            dek,
+            BlobHeader.wrapAad(rec.id),
+            prompt,
+          );
+          final done = EntryRecord(
+            id: rec.id,
+            label: rec.label,
+            type: type,
+            policy: policy,
+            created: rec.created,
+            createdBy: rec.createdBy,
+            wrappedDek: Uint8List.fromList(wrapped),
+          );
+          state.entries[done.idHex] = done;
+          await _persist();
+          return okResponse(id, {'entry_id': done.idHex});
+        } catch (_) {
+          await vault.deleteKey(rec.alias);
+          rethrow;
+        }
+      });
+    } finally {
+      wipe(dek);
+    }
   }
 
   Future<RpsMessage> _totp(
@@ -813,4 +986,13 @@ class Keeper {
       return okResponse(id);
     });
   }
+}
+
+bool _eq(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  var d = 0;
+  for (var i = 0; i < a.length; i++) {
+    d |= a[i] ^ b[i];
+  }
+  return d == 0;
 }

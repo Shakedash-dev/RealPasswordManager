@@ -66,6 +66,14 @@ abstract final class Op {
   /// body = whole blob -> the phone decrypts and DISPLAYS it (phone_only
   /// entries, `rps show --show-on-phone`). Nothing comes back.
   static const reveal = 'reveal';
+
+  /// body = blob header -> HPKE(recovery_pub, DEK) for an entry made before
+  /// the phrase existed. The DEK itself never leaves the phone.
+  static const addRecovery = 'add_recovery';
+
+  /// During a restore session on a new phone: body = the entry's recovery
+  /// wrap -> the phone re-keys the entry under a new Keystore key.
+  static const restore = 'restore';
   static const totp = 'totp';
   static const delete = 'delete';
   static const pairHello = 'pair_hello';

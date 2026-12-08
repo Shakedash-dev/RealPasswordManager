@@ -12,13 +12,14 @@ import 'totp.dart' show base32Decode;
 /// blob, no prompt needed. The private key lives offline; host blobs plus the
 /// private key decrypt everything, so this is strictly opt-in.
 
-final _info = utf8.encode('RPS1 recovery');
+/// HPKE info string for recovery wraps.
+final recoveryInfo = utf8.encode('RPS1 recovery');
 
 Future<Uint8List> recoveryWrapDek(
   Uint8List recoveryPub,
   Uint8List entryId,
   Uint8List dek,
-) => hpkeSeal(recoveryPub, _info, BlobHeader.wrapAad(entryId), dek);
+) => hpkeSeal(recoveryPub, recoveryInfo, BlobHeader.wrapAad(entryId), dek);
 
 class RecoveryException implements Exception {
   final String message;
@@ -34,7 +35,12 @@ Future<Uint8List> recoverBlob(Uint8List blob, HpkeKeyPair key) async {
   if (wrap == null) throw RecoveryException('blob has no recovery wrap');
   final Uint8List dek;
   try {
-    dek = await hpkeOpen(key, _info, BlobHeader.wrapAad(h.entryId), wrap);
+    dek = await hpkeOpen(
+      key,
+      recoveryInfo,
+      BlobHeader.wrapAad(h.entryId),
+      wrap,
+    );
   } on HpkeException {
     throw RecoveryException('wrong recovery key or tampered blob');
   }

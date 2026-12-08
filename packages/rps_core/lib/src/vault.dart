@@ -5,7 +5,21 @@ import 'package:cryptography/cryptography.dart';
 import 'blob.dart';
 import 'protocol.dart';
 
-enum PromptAction { create, reveal, showOnPhone, totp, delete, pair }
+enum PromptAction {
+  create,
+  reveal,
+  showOnPhone,
+  totp,
+  delete,
+  pair,
+
+  /// Add an older entry to the recovery phrase (one-time, per entry).
+  addRecovery,
+
+  /// Re-key an entry onto this phone from the recovery phrase. The label
+  /// comes from the computer (this phone has no record of it yet).
+  restore,
+}
 
 /// Everything the phone shows when asking the user. Built by the keeper from
 /// its OWN registry and trusted-host list. Only [hostNote] is host-supplied
@@ -31,11 +45,13 @@ class Prompt {
 
   String get title => switch (action) {
     PromptAction.create => 'Save "$label"',
-    PromptAction.reveal => 'Send "$label" to $hostName',
+    PromptAction.reveal => 'Unlock "$label" on $hostName',
     PromptAction.showOnPhone => 'Show "$label" on this phone',
     PromptAction.totp => 'Code for "$label" to $hostName',
     PromptAction.delete => 'Delete "$label"',
     PromptAction.pair => 'Pair with "$label"',
+    PromptAction.addRecovery => 'Add "$label" to the recovery phrase',
+    PromptAction.restore => 'Restore "$label" to this phone',
   };
 
   String get subtitle {

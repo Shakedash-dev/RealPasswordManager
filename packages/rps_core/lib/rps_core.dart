@@ -11,6 +11,7 @@ export 'src/hpke.dart';
 export 'src/keeper.dart';
 export 'src/noise.dart';
 export 'src/pair_code.dart';
+export 'src/phrase.dart';
 export 'src/protocol.dart';
 export 'src/recovery.dart';
 export 'src/registry.dart';

@@ -239,7 +239,7 @@ void main() {
       }, body: bankBlob);
       final p = rig.vault.prompts.last;
       expect(p.label, 'Bank');
-      expect(p.title, 'Send "Bank" to laptop');
+      expect(p.title, 'Unlock "Bank" on laptop');
       expect(p.title, isNot(contains('Gmail')));
       expect(p.subtitle, contains('host says: "Reveal "Gmail" to laptop"'));
     });

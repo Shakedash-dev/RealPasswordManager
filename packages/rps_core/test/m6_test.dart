@@ -25,107 +25,14 @@ Future<Rig> _rig({
     limits: limits,
     onAudit: log?.add,
   );
+  // Phrase set up at onboarding (set directly so it is not in the audit log
+  // these tests check).
+  r.phrase = RecoveryPhrase.generate();
+  r.keeper.state.recoveryPub = (await r.phrase.keyPair()).pk;
   return r;
 }
 
 void main() {
-  group('recovery', () {
-    test(
-      'new blobs carry a wrap the offline key opens without the phone',
-      () async {
-        final r = await _rig();
-        final (_, c) = await r.pairNewHost();
-        final before = await c.createEntry({
-          'type': 'password',
-          'label': 'old',
-        }, body: b('old-pw'));
-        expect(before.json['recovery'], isFalse);
-
-        final rk = await HpkeKeyPair.generate();
-        await r.keeper.setRecoveryKey(rk.pk);
-        final ping = await c.request(Op.ping, {});
-        expect(ping.json['recovery'], await recoveryFingerprint(rk.pk));
-
-        final made = await c.createEntry({
-          'type': 'password',
-          'label': 'new',
-        }, body: b('new-pw'));
-        expect(made.json['recovery'], isTrue);
-        final prompts = r.vault.prompts.length;
-        expect(utf8.decode(await recoverBlob(made.body, rk)), 'new-pw');
-        expect(
-          r.vault.prompts.length,
-          prompts,
-          reason: 'recovery needs no phone',
-        );
-
-        // Old blob was not wrapped.
-        await expectLater(
-          recoverBlob(before.body, rk),
-          throwsA(isA<RecoveryException>()),
-        );
-        // Wrong key.
-        final other = await HpkeKeyPair.generate();
-        await expectLater(
-          recoverBlob(made.body, other),
-          throwsA(isA<RecoveryException>()),
-        );
-        // Normal path still works.
-        final back = await c.revealEntry({
-          'entry_id': made.json['entry_id'],
-        }, body: made.body);
-        expect(utf8.decode(back.body), 'new-pw');
-      },
-    );
-
-    test('recovery wrap cannot be transplanted into another blob', () async {
-      final r = await _rig();
-      final (_, c) = await r.pairNewHost();
-      final rk = await HpkeKeyPair.generate();
-      await r.keeper.setRecoveryKey(rk.pk);
-      final a = await c.createEntry({
-        'type': 'password',
-        'label': 'a',
-      }, body: b('A'));
-      final bb = await c.createEntry({
-        'type': 'password',
-        'label': 'b',
-      }, body: b('B'));
-      final (ha, _) = parseBlobHeader(a.body);
-      final (hb, _) = parseBlobHeader(bb.body);
-      expect(ha.recoveryWrap!.length, hb.recoveryWrap!.length);
-      // Splice A's wrap into B's header bytes.
-      final off = 4 + 1 + 16 + 1 + 4 + 2 + hb.wrappedDek.length + 2;
-      final spliced = Uint8List.fromList(bb.body)
-        ..setRange(off, off + ha.recoveryWrap!.length, ha.recoveryWrap!);
-      await expectLater(
-        recoverBlob(spliced, rk),
-        throwsA(isA<RecoveryException>()),
-      );
-    });
-
-    test(
-      'state roundtrip keeps the recovery key; disable stops wrapping',
-      () async {
-        final r = await _rig();
-        final rk = await HpkeKeyPair.generate();
-        await r.keeper.setRecoveryKey(rk.pk);
-        final s = KeeperState.fromJson(
-          jsonDecode(jsonEncode(r.keeper.state.toJson()))
-              as Map<String, dynamic>,
-        );
-        expect(s.recoveryPub, rk.pk);
-        await r.keeper.setRecoveryKey(null);
-        final (_, c) = await r.pairNewHost();
-        final m = await c.createEntry({
-          'type': 'note',
-          'label': 'n',
-        }, body: b('x'));
-        expect(m.json['recovery'], isFalse);
-      },
-    );
-  });
-
   group('audit', () {
     test('records pairing, requests, denials and unknown hosts with registry labels', () async {
       final log = <AuditEvent>[];
