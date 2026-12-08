@@ -19,6 +19,9 @@ secrets (owner's decision, Dec 2026; before that the phone encrypted and decrypt
 | Relay operator / network attacker | Ciphertext, timing, IP addresses, sizes. Can drop or delay messages | Cannot read or forge (Noise end to end). Can deny service |
 | Malicious host asks phone to reveal entry X while UI shows Y | Phone shows label from its OWN registry, not host text | Blocked |
 
+| Recovery phrase alone, or a host backup alone | Nothing. A secret needs (phone OR phrase) AND (host OR host backup) | Blocked |
+| Recovery phrase + host or host backup | Everything recoverable | Phrase must stay offline (paper) |
+
 Explicit non-goals (v1): cloud backup, defending against a RAT you actively feed, host-side metadata privacy
 (labels/URLs in the index are plaintext), iOS.
 
@@ -26,7 +29,9 @@ Known residual risks (accepted, documented):
 1. Plaintext exists on the host at the moment of use (autofill, clipboard, file write). Unavoidable for passwords.
 2. Confused deputy: a RAT can request a reveal at a moment you expect a prompt. Mitigations: label from phone registry,
    requester name shown, per-entry rate limit, audit log, "phone-only" release policy for high-value entries.
-3. Phone loss = data loss unless the optional recovery key was set up (section 8).
+3. Recovery (section 8) is 2-of-4: (phone OR recovery phrase) AND (host OR host backup). Phrase + backup = everything.
+   During a restore, the new host supplies each entry's label, type and release policy and could downgrade them
+   (e.g. drop `phone_only`); the phone shows them on each restore prompt for the user to check.
 4. Keeper must be reachable: an Android foreground service keeps a subscription to the relay open (section 5).
    If the relay is down or the OS kills the subscription, requests fail until it is back. Relay sees metadata.
 
@@ -59,7 +64,7 @@ more than releasing that blob's plaintext.
 Exceptions, decrypted on the phone: TOTP seeds (the phone computes codes; the seed is never released) and
 `phone_only` entries or `rps show --show-on-phone` (shown on the phone, nothing returned).
 
-No master key exists. There is no operation that decrypts "everything". Bulk export is a separate explicit flow (section 8).
+No master key exists on any device. The offline recovery phrase can open every DEK when combined with the host blobs (section 8).
 
 ## 4. Blob format (`.rpsblob`, stored on host)
 
@@ -105,7 +110,9 @@ data, after restarts) with no addresses and no re-pairing.
 | `reveal{entry_id,reason}` + blob | Prompt -> unwrap -> decrypt -> show on phone | nothing |
 | `totp{entry_id,blob}` | Prompt -> unwrap seed -> compute code | 6-8 digit code only. Seed never leaves |
 | `delete{entry_id}` | Prompt -> delete K_e | ok |
-| `ping` | none | keeper name, version |
+| `add_recovery{entry_id}` + blob header | Prompt -> unwrap -> HPKE-wrap the DEK to the recovery public key (older entries only) | recovery wrap |
+| `restore{entry_id,type,label,release}` + recovery wrap | Only in a restore session: prompt -> open the wrap with the phrase key -> new K_e -> wrap | ok (new wrapped DEK kept on the phone) |
+| `ping` | none | keeper name, version, recovery status, restoring |
 
 Entry policy (stored on phone, not host): `release = host | phone_only`, `auth = biometric | biometric+pin`,
 `min_interval`. `phone_only` entries (seed phrases, recovery codes) are shown on the phone screen and never sent.
@@ -123,12 +130,31 @@ Types: `password`, `totp`, `note`, `seed_phrase`, `file`, `bytes`.
   Browser extension via native messaging is a later milestone.
 - `rps` never has a "list all secrets" command. `rps ls` lists labels only.
 
-## 8. Recovery (optional, milestone 5)
+## 8. Recovery (mandatory phrase + host backup)
 
-User generates a recovery keypair (X25519), keeps the private key **offline** (printed / USB). Public key goes on the phone,
-which hands it to the host in each `wrap` answer; the host adds `recovery_wrap = HPKE(recovery_pub, DEK)` to the blob it
-builds. Needs no private key to write, so no extra prompts and nothing to steal on either device.
-Trade-off: host blobs + recovery private key = everything. Strictly opt-in, off by default.
+Owner's decision, Dec 2026 (replaces the optional recovery key): recovery works like a crypto wallet, and the
+posture stays 2-of-4: **(phone OR phrase) AND (host OR host backup)**. Nothing on the phone expects a backup and
+nothing on the host expects the phrase.
+
+- **Recovery phrase**: 24 words from the BIP39 English list (256-bit entropy + 8-bit checksum). The keypair is
+  `HPKE X25519 derive("RPS recovery phrase v1" || entropy)`. Created on the phone at first run, shown once
+  (screenshots blocked), 3 words checked back, then wiped: the phone keeps only the public key. The app shows
+  nothing else until this is done, and `wrap` is refused until it is. The phrase cannot be changed or turned off
+  (a swap would split secrets across two phrases). It is never typed into a host.
+- **Every new blob** carries `recovery_wrap = HPKE(recovery_pub, DEK)`, info `RPS1 recovery`, aad = the K_e wrap AAD.
+  The host builds it from the public key in the `wrap` answer, so no extra prompt. Entries made before the phrase get
+  it via `rps add-recovery` (one prompt each); the wrap is then kept in `index.json`.
+- **Host backup**: `rps backup FILE` writes index + blobs (no host identity, no pairing keys) to one 0600 file. Store
+  it wherever you trust; it is ciphertext and useless without the phone or the phrase. `rps ls`/`rps add` warn when
+  the backup is older than the last change.
+- **Lost host**: on the new host `rps restore-backup FILE` (empty store only), then `rps pair`. The phone's keys and
+  registry are unchanged, so everything works again.
+- **Lost phone**: on the new phone choose Restore and type the phrase. The phone holds the phrase's private key in
+  memory only, for 30 minutes or until Finish. On the host (with its store or a restored backup) `rps pair`, then
+  `rps restore`: for each entry the phone opens the recovery wrap, makes a new K_e, approves with biometric and keeps
+  the new wrapped DEK in its own registry, so host blobs stay byte-identical. `restore` is exempt from the
+  per-minute prompt limit (one prompt per entry).
+- Trade-off: phrase + host blobs = everything. That is the accepted cost of not losing data.
 
 ## 9. Milestones
 
@@ -159,5 +185,6 @@ Sketch, so v1 formats leave room:
 
 ## 11. What cannot be verified in this sandbox
 
-Real Android Keystore + biometric behaviour, StrongBox, foreground service survival under Doze. Those need a physical phone.
+Real Android Keystore + biometric behaviour, StrongBox, foreground service survival under Doze, FLAG_SECURE on the phrase
+screens. Those need a physical phone.
 Code is written against documented APIs and kept thin so the untested surface is small.

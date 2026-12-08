@@ -65,9 +65,9 @@ Errors: `{"ok":false,"error":{"code":..,"message":..}}` with codes
 
 | op | JSON | body in | body out |
 |---|---|---|---|
-| `ping` | - | - | - (`name`, `version`, `recovery` = fingerprint or null) |
+| `ping` | - | - | - (`name`, `version`, `recovery` = fingerprint or null, `recovery_pub` hex or null, `restoring` bool) |
 | `pair_hello` | `name` | - | - |
-| `wrap` | `type`, `label`, `release`?=phone_only, `reason`? | new DEK, exactly 32 bytes | wrapped DEK (`entry_id`, `type`, `release`, `recovery_pub` hex or null) |
+| `wrap` | `type`, `label`, `release`?=phone_only, `reason`? | new DEK, exactly 32 bytes | wrapped DEK (`entry_id`, `type`, `release`, `recovery_pub` hex). Refused (`policy`) until the phone has a recovery phrase |
 | `unwrap` | `entry_id`, `reason`? | blob header (or whole blob) | DEK, 32 bytes |
 | `reveal` | `entry_id`, `reason`? | whole blob | - (`shown_on_phone`: true); the phone displays it |
 
@@ -79,6 +79,8 @@ the phone did the encryption still open. The phone never receives or returns a h
 `create` and host-mode `reveal` are gone (`bad_request`).
 | `totp` | `entry_id`, `reason`? | blob | - (`code`, `valid_for`) |
 | `delete` | `entry_id`, `reason`? | - | - |
+| `add_recovery` | `entry_id`, `reason`? | blob header | recovery wrap = HPKE(recovery_pub, DEK), for entries made before the phrase |
+| `restore` | `entry_id`, `type`, `label`, `release`?, `reason`? | recovery wrap | - . Only during a restore session; `bad_request` `exists` if the entry is already on this phone, `mismatch` if the wrap is not for this phrase |
 
 Keeper rules (all enforced in `rps_core/lib/src/keeper.dart`, tested in `keeper_test.dart`):
 - Prompt label and host name come from the phone's registry / pairing record. `reason` is shown as
@@ -93,16 +95,27 @@ Keeper rules (all enforced in `rps_core/lib/src/keeper.dart`, tested in `keeper_
 - Per host: at most 10 prompts per minute, and 3 consecutive denials pause that host for 5 minutes
   (no prompt is shown while paused). The user can lift the pause on the phone.
 
-## Recovery (optional, M6)
+## Recovery phrase, backup and restore
 
-- Generated on the phone. The private key is shown once as 56 base32 chars in 14 groups (32-byte
-  X25519 key + 3-byte checksum) and must be retyped in part. Only the public key is stored.
-- Blobs created afterwards carry `recovery_wrap = HPKE(pub, DEK)` (added by the host, which gets `pub` from
-  the phone's `wrap` answer), RFC 9180 base mode,
-  DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20-Poly1305,
-  info = "RPS1 recovery", aad = `magic | version | entry_id`. KAT-tested against the RFC vectors.
-- `rps recover --out DIR` decrypts every wrapped blob with the key. No phone is involved.
-  Older blobs are not covered (re-wrapping them would cost one biometric each; not implemented).
+- **Phrase**: 24 BIP39 English words = 256-bit entropy + first byte of SHA-256(entropy) as checksum (BIP39
+  layout; the BIP39 PBKDF2 seed is not used). Keypair = `HpkeKeyPair.derive(utf8("RPS recovery phrase v1") ||
+  entropy)` (RFC 9180 DeriveKeyPair, X25519). Pinned test vector: all-zero entropy -> public key
+  `664d21755c985840e7d6be880c9a17e3b963ec43e0a6b3d71f30c986e94a681d`.
+- Made on the phone at first run; only the public key is stored. Setting it is one-way: the same key again is a
+  no-op, a different key is refused.
+- **Recovery wrap**: `HPKE(recovery_pub, DEK)`, RFC 9180 base mode, DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 /
+  ChaCha20-Poly1305, info = "RPS1 recovery", aad = `magic | version | entry_id`. Put in the blob header by `add`;
+  for older entries `add_recovery` returns it and the host keeps it in `index.json` (`recovery_wrap`, base64).
+- **Backup file** (`rps backup FILE`, mode 0600): JSON `{"rps_backup":1, "created", "entries":[index entry +
+  "blob": base64]}`. No `host.json` (host identity) or `keeper.json` (pairing). `rps restore-backup FILE` needs an
+  empty store and checks each blob header's entry id and type against its index entry.
+- **Restore session**: typing the phrase on the phone calls `beginRestore`: sets the recovery public key (same
+  rule as above) and holds the private key in memory for 30 minutes or until the user taps Finish, then wipes it.
+  `rps restore` sends one `restore` per entry that has a recovery wrap. The phone opens it, creates a new K_e,
+  wraps the DEK (one biometric per entry) and stores the new wrapped DEK in its registry (`wrapped_dek`), which is
+  used instead of the blob header's from then on. Host blobs are not changed. `restore` skips the per-minute host
+  prompt limit. Policy = the type's default, made `phone_only` if the host asks; the prompt shows label, type and
+  "(phone only)" so the user can spot a host that changed them.
 
 ## Audit log (M6)
 

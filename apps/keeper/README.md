@@ -23,6 +23,8 @@ minSdk 30 (Android 11). Install: `adb install -r build/app/outputs/flutter-apk/a
 - `lib/keeper_controller.dart`: owns the rps_core `Keeper`, the relay subscription (`RelayKeeperListener`), the
   relay URL (`relay.txt`), state persistence.
 - `lib/platform/android.dart`: `AndroidKeystoreVault` (per-entry keys) and the OS bridge, both over method channels.
+- `lib/ui/phrase_screen.dart`: first-run recovery phrase (create: show once + check 3 words; or restore on a
+  replacement phone). Nothing else in the app is reachable until it is done.
 - `lib/ui/`: approval, phone-only secret display (FLAG_SECURE, auto-hide), pairing (QR scan via mobile_scanner, or typed code), policies.
 - `android/.../RpsApplication.kt`: owns the Flutter engine, so the relay subscription survives without an activity.
 - `KeystoreBridge.kt`: AES-256-GCM, StrongBox if present, `setUserAuthenticationParameters(0, BIOMETRIC_STRONG)`,
@@ -34,6 +36,9 @@ minSdk 30 (Android 11). Install: `adb install -r build/app/outputs/flutter-apk/a
 - Dart logic: controller init, wrapped static key, persistence across restart, pairing + create + reveal through
   an in-memory relay, switching to a self-hosted relay from the QR, relay errors surfaced on the status line,
   phone-side policy change and delete (`test/controller_test.dart`).
+- Recovery phrase: setup gate, only the public key stored, phrase wiped, typo errors, restore session and
+  Finish (`test/controller_test.dart`, `test/screens_test.dart`, `test/ui_test.dart`). Full lost-phone and
+  lost-computer flows end to end in `apps/host/test/e2e_test.dart`.
 - Pair screen with a fake camera: scan, typed code, bad code, leaving cancels (`test/screens_test.dart`).
 - The same relay code against the real ntfy.sh from the sandbox (`packages/rps_core`, `-t live`): pairing about
   3 s, create + reveal about 3 s. Some runs failed with ntfy.sh's daily quota for the sandbox IP.
@@ -48,5 +53,6 @@ minSdk 30 (Android 11). Install: `adb install -r build/app/outputs/flutter-apk/a
 - Full-screen intent behaviour (Android 14+ may require the user to allow it), notification permission flow.
 - The relay stream staying open under Doze and OEM battery savers (Samsung especially). If requests stop
   arriving when the phone is idle, set the app's battery usage to "Unrestricted".
+- FLAG_SECURE actually blocking screenshots/recents on the phrase screens.
 - Camera scanning (mobile_scanner / ML Kit) and the CAMERA permission prompt.
 - ntfy.sh quota from a real phone and home IP. If the status line says the relay refused a reply, that is it.
