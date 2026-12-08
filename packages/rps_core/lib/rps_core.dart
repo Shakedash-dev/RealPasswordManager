@@ -6,6 +6,7 @@ export 'src/audit.dart';
 export 'src/blob.dart';
 export 'src/client.dart';
 export 'src/framing.dart';
+export 'src/host_crypto.dart';
 export 'src/hpke.dart';
 export 'src/keeper.dart';
 export 'src/noise.dart';

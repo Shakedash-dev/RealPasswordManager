@@ -14,8 +14,6 @@ class _AutoUi implements KeeperUi {
   @override
   Future<bool> confirm(Prompt p) async => true;
   @override
-  Future<Uint8List?> inputSecret(Prompt p) async => null;
-  @override
   Future<void> showSecret(Prompt p, Uint8List plaintext) async {}
 }
 
@@ -53,7 +51,7 @@ void main() {
       // Pair a host + create an entry through the relay.
       final (host, client) = await pairController(c, relay, name: 'lap');
       expect(host.keeperPub, pub);
-      final r = await client.request(Op.create, {
+      final r = await client.createEntry({
         'type': 'password',
         'label': 'G',
       }, body: Uint8List.fromList(utf8.encode('pw')));
@@ -73,7 +71,7 @@ void main() {
       expect(c2.hosts.single.name, 'lap');
       expect(c2.hosts.single.relayIn, host.h2k);
       final s = await host.connect();
-      final back = await s.request(Op.reveal, {
+      final back = await s.revealEntry({
         'entry_id': r.json['entry_id'],
       }, body: r.body);
       expect(utf8.decode(back.body), 'pw');
@@ -88,13 +86,13 @@ void main() {
     final c = make(p, vault);
     await c.init();
     final (_, client) = await pairController(c, relay, name: 'lap');
-    final r = await client.request(Op.create, {
+    final r = await client.createEntry({
       'type': 'password',
       'label': 'G',
     }, body: Uint8List.fromList(utf8.encode('pw')));
     final e = c.entries.single;
     await c.setPolicy(e, e.policy.copyWith(release: Release.phoneOnly));
-    final rev = await client.request(Op.reveal, {
+    final rev = await client.revealEntry({
       'entry_id': r.json['entry_id'],
     }, body: r.body);
     expect(rev.body, isEmpty);
@@ -119,7 +117,7 @@ void main() {
       final c = make(p, vault);
       await c.init();
       final (_, client) = await pairController(c, relay, name: 'lap');
-      await client.request(Op.create, {
+      await client.createEntry({
         'type': 'password',
         'label': 'G',
       }, body: Uint8List.fromList(utf8.encode('pw')));

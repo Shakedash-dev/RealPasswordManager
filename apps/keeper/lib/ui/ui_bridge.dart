@@ -7,7 +7,6 @@ import 'package:rps_core/rps_core.dart';
 
 import '../platform/platform.dart';
 import 'approval_screen.dart';
-import 'input_screen.dart';
 import 'secret_screen.dart';
 
 /// [KeeperUi] backed by Flutter screens on a navigator.
@@ -49,17 +48,6 @@ class AppKeeperUi implements KeeperUi {
     await platform.setSecureWindow(true);
     try {
       await _push<void>(p, () => SecretScreen(prompt: p, secret: text));
-    } finally {
-      await platform.setSecureWindow(false);
-    }
-  }
-
-  @override
-  Future<Uint8List?> inputSecret(Prompt p) async {
-    await platform.setSecureWindow(true);
-    try {
-      final s = await _push<String>(p, () => InputSecretScreen(prompt: p));
-      return s == null ? null : Uint8List.fromList(utf8.encode(s));
     } finally {
       await platform.setSecureWindow(false);
     }

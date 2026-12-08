@@ -30,11 +30,11 @@ void main() {
       hostKey: hk,
       keeperPub: q.pub,
     );
-    final r = await c.request(Op.create, {
+    final r = await c.createEntry({
       'type': 'password',
       'label': 'L',
     }, body: b('over-tcp'));
-    final back = await c.request(Op.reveal, {
+    final back = await c.revealEntry({
       'entry_id': r.json['entry_id'],
     }, body: r.body);
     expect(utf8.decode(back.body), 'over-tcp');

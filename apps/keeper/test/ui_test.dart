@@ -36,7 +36,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Send to computer'), findsOneWidget);
+      expect(find.text('Unlock on computer'), findsOneWidget);
       final tag = find.byKey(const Key('tag-label'));
       expect(t.widget<Text>(tag).data, 'Bank');
       expect(find.text('Requested by work-laptop'), findsOneWidget);
@@ -115,7 +115,6 @@ void main() {
     final ui = AppKeeperUi(nav, plat);
     await t.pumpWidget(_app(nav));
     expect(await ui.confirm(_p), isFalse);
-    expect(await ui.inputSecret(_p), isNull);
   });
 
   testWidgets(
@@ -164,25 +163,6 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const Key('secret-text')), findsNothing);
     expect(find.text('home'), findsOneWidget);
-  });
-
-  testWidgets('inputSecret returns typed text; cancel returns null', (t) async {
-    final nav = GlobalKey<NavigatorState>();
-    final plat = FakePlatform('/tmp');
-    final ui = AppKeeperUi(nav, plat);
-    await t.pumpWidget(_app(nav));
-    var f = ui.inputSecret(_p);
-    await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('secret-input')), 'typed');
-    await t.tap(find.byKey(const Key('save')));
-    await t.pumpAndSettle();
-    expect(utf8.decode((await f)!), 'typed');
-    f = ui.inputSecret(_p);
-    await t.pumpAndSettle();
-    await t.tap(find.byIcon(Icons.close));
-    await t.pumpAndSettle();
-    expect(await f, isNull);
-    expect(plat.secureLog, [true, false, true, false]);
   });
 
   testWidgets('recovery key screen requires typing the last group back', (

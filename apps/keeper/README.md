@@ -1,6 +1,7 @@
 # RPS Keeper (Android)
 
-The phone half of RPS. Holds one Android Keystore key per secret, answers
+The phone half of RPS. Holds one Android Keystore key per secret (it wraps and
+unwraps each secret's key; the computer encrypts and decrypts), answers
 requests from paired computers through an encrypted relay (Noise IK over
 ntfy pub/sub, any network), and asks for your
 biometric for every single key operation.
@@ -22,7 +23,7 @@ minSdk 30 (Android 11). Install: `adb install -r build/app/outputs/flutter-apk/a
 - `lib/keeper_controller.dart`: owns the rps_core `Keeper`, the relay subscription (`RelayKeeperListener`), the
   relay URL (`relay.txt`), state persistence.
 - `lib/platform/android.dart`: `AndroidKeystoreVault` (per-entry keys) and the OS bridge, both over method channels.
-- `lib/ui/`: approval, phone-only secret display (FLAG_SECURE, auto-hide), on-phone input, pairing (QR scan via mobile_scanner, or typed code), policies.
+- `lib/ui/`: approval, phone-only secret display (FLAG_SECURE, auto-hide), pairing (QR scan via mobile_scanner, or typed code), policies.
 - `android/.../RpsApplication.kt`: owns the Flutter engine, so the relay subscription survives without an activity.
 - `KeystoreBridge.kt`: AES-256-GCM, StrongBox if present, `setUserAuthenticationParameters(0, BIOMETRIC_STRONG)`,
   invalidated on biometric enrollment, unlocked-device-only. BiometricPrompt + CryptoObject per seal/open.
@@ -37,7 +38,7 @@ minSdk 30 (Android 11). Install: `adb install -r build/app/outputs/flutter-apk/a
 - The same relay code against the real ntfy.sh from the sandbox (`packages/rps_core`, `-t live`): pairing about
   3 s, create + reveal about 3 s. Some runs failed with ntfy.sh's daily quota for the sandbox IP.
 - UI: approval screen wording (registry label as title, host text boxed as unverified), approve/deny/timeout,
-  biometric-fail path, secure-window toggling, seed grid, auto-hide, on-phone input (`test/ui_test.dart`).
+  biometric-fail path, secure-window toggling, seed grid, auto-hide (`test/ui_test.dart`).
 - Kotlin compiles, Android lint passes with 0 errors, and debug + release APKs build.
 
 ## NOT verified (needs a real phone)

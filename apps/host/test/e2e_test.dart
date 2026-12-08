@@ -16,15 +16,12 @@ class _Ui implements KeeperUi {
   bool confirmAnswer = true;
   final confirms = <Prompt>[];
   final shown = <String>[];
-  Uint8List? input;
   @override
   Future<bool> confirm(Prompt p) async {
     confirms.add(p);
     return confirmAnswer;
   }
 
-  @override
-  Future<Uint8List?> inputSecret(Prompt p) async => input;
   @override
   Future<void> showSecret(Prompt p, Uint8List plaintext) async =>
       shown.add(utf8.decode(plaintext));
@@ -312,15 +309,6 @@ void main() {
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(out(r), isNot(contains('GEZDG')));
     expect(ui.shown.last, contains('GEZDG'));
-  });
-
-  test('add --on-phone', () async {
-    await pair();
-    ui.input = Uint8List.fromList(utf8.encode('typed-on-phone'));
-    var r = await rps(['add', 'Phone', '--on-phone']);
-    expect(r.exitCode, 0, reason: '${r.stderr}');
-    r = await rps(['get', 'Phone', '--stdout']);
-    expect(out(r), 'typed-on-phone');
   });
 
   test('rm: confirmed on phone, removed locally', () async {

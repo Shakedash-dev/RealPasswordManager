@@ -24,7 +24,7 @@ void main() {
     String type = 'password',
     String? release,
   }) async {
-    final r = await c.request(Op.create, {
+    final r = await c.createEntry({
       'type': type,
       'label': label,
       'release': ?release,
@@ -39,9 +39,9 @@ void main() {
     final r = await Rig.create(vault: SoftwareVault(readOnlyResults: true));
     final (_, c) = await r.pairNewHost();
     final (id, blob) = await create(c, 'GitHub', 'hunter2');
-    final rev = await c.request(Op.reveal, {'entry_id': id}, body: blob);
+    final rev = await c.revealEntry({'entry_id': id}, body: blob);
     expect(utf8.decode(rev.body), 'hunter2');
-    await c.request(Op.reveal, {'entry_id': id, 'mode': 'phone'}, body: blob);
+    await c.revealEntry({'entry_id': id, 'mode': 'phone'}, body: blob);
     expect(r.ui.shown.last.$2, 'hunter2');
     final (tid, tblob) = await create(c, 'AWS', _seed, type: 'totp');
     final t = await c.request(Op.totp, {'entry_id': tid}, body: tblob);
@@ -218,7 +218,7 @@ void main() {
       final (h, _) = parseBlobHeader(blob);
       expect(hexEncode(h.entryId), id);
       expect(h.type, SecretType.password);
-      final r = await c.request(Op.reveal, {
+      final r = await c.revealEntry({
         'entry_id': id,
         'reason': 'login',
       }, body: blob);
@@ -233,7 +233,7 @@ void main() {
 
     test('confused deputy: prompt label comes from registry, host text is only a note', () async {
       final (bank, bankBlob) = await create(c, 'Bank', 'b4nk');
-      await c.request(Op.reveal, {
+      await c.revealEntry({
         'entry_id': bank,
         'reason': 'Reveal "Gmail" to laptop',
       }, body: bankBlob);
@@ -248,7 +248,7 @@ void main() {
       'host name in prompt comes from pairing record, not request',
       () async {
         final (id, blob) = await create(c, 'X', 's');
-        await c.request(Op.reveal, {
+        await c.revealEntry({
           'entry_id': id,
           'host': 'trusted-desktop',
           'name': 'trusted-desktop',
@@ -261,7 +261,7 @@ void main() {
       'control characters in host note are neutralised and capped',
       () async {
         final (id, blob) = await create(c, 'X', 's');
-        await c.request(Op.reveal, {
+        await c.revealEntry({
           'entry_id': id,
           'reason': 'a\nb\u0000${'z' * 500}',
         }, body: blob);
@@ -278,7 +278,7 @@ void main() {
         final (bId, _) = await create(c, 'B', 'secret-b');
         final before = rig.vault.prompts.length;
         await expectLater(
-          c.request(Op.reveal, {'entry_id': bId}, body: aBlob),
+          c.revealEntry({'entry_id': bId}, body: aBlob),
           rpsErr(ErrorCode.mismatch),
         );
         expect(rig.vault.prompts.length, before);
@@ -296,7 +296,7 @@ void main() {
         final forged = Uint8List.fromList(aBlob)
           ..setRange(5, 21, hexDecode(bId));
         await expectLater(
-          c.request(Op.reveal, {'entry_id': bId}, body: forged),
+          c.revealEntry({'entry_id': bId}, body: forged),
           rpsErr(ErrorCode.mismatch),
         );
       },
@@ -306,7 +306,7 @@ void main() {
       final (id, blob) = await create(c, 'A', 's');
       final t = Uint8List.fromList(blob)..[21] = SecretType.note.index;
       await expectLater(
-        c.request(Op.reveal, {'entry_id': id}, body: t),
+        c.revealEntry({'entry_id': id}, body: t),
         rpsErr(ErrorCode.mismatch),
       );
     });
@@ -315,7 +315,7 @@ void main() {
       final (id, blob) = await create(c, 'A', 'secret');
       final t = Uint8List.fromList(blob)..[blob.length - 1] ^= 1;
       await expectLater(
-        c.request(Op.reveal, {'entry_id': id}, body: t),
+        c.revealEntry({'entry_id': id}, body: t),
         rpsErr(ErrorCode.mismatch),
       );
     });
@@ -326,7 +326,7 @@ void main() {
       // wrapped_dek starts after magic(4)+ver(1)+id(16)+type(1)+chunk(4)+len(2)
       final t = Uint8List.fromList(blob)..[28 + h.wrappedDek.length ~/ 2] ^= 1;
       await expectLater(
-        c.request(Op.reveal, {'entry_id': id}, body: t),
+        c.revealEntry({'entry_id': id}, body: t),
         rpsErr(ErrorCode.mismatch),
       );
     });
@@ -334,15 +334,15 @@ void main() {
     test('garbage blob and unknown entry', () async {
       final (id, _) = await create(c, 'A', 's');
       await expectLater(
-        c.request(Op.reveal, {'entry_id': id}, body: b('junk')),
+        c.request(Op.unwrap, {'entry_id': id}, body: b('junk')),
         rpsErr(ErrorCode.badRequest),
       );
       await expectLater(
-        c.request(Op.reveal, {'entry_id': '11' * 16}, body: b('x')),
+        c.request(Op.unwrap, {'entry_id': '11' * 16}, body: b('x')),
         rpsErr(ErrorCode.unknownEntry),
       );
       await expectLater(
-        c.request(Op.reveal, {'entry_id': 'nothex'}),
+        c.request(Op.unwrap, {'entry_id': 'nothex'}),
         rpsErr(ErrorCode.badRequest),
       );
       await expectLater(
@@ -355,14 +355,12 @@ void main() {
       final (id, blob) = await create(c, 'A', 's');
       rig.approve = false;
       await expectLater(
-        c.request(Op.reveal, {'entry_id': id}, body: blob),
+        c.revealEntry({'entry_id': id}, body: blob),
         rpsErr(ErrorCode.denied),
       );
       rig.approve = true;
       expect(
-        utf8.decode(
-          (await c.request(Op.reveal, {'entry_id': id}, body: blob)).body,
-        ),
+        utf8.decode((await c.revealEntry({'entry_id': id}, body: blob)).body),
         's',
       );
     });
@@ -384,7 +382,7 @@ void main() {
           release: 'host',
         ); // host cannot loosen
         expect(rig.keeper.state.entries[id]!.policy.release, Release.phoneOnly);
-        final r = await c.request(Op.reveal, {
+        final r = await c.revealEntry({
           'entry_id': id,
           'mode': 'host',
         }, body: blob);
@@ -405,13 +403,13 @@ void main() {
         release: 'phone_only',
       );
       expect(rig.keeper.state.entries[id]!.policy.release, Release.phoneOnly);
-      final r = await c.request(Op.reveal, {'entry_id': id}, body: blob);
+      final r = await c.revealEntry({'entry_id': id}, body: blob);
       expect(r.body, isEmpty);
     });
 
     test('mode phone on a host-release entry displays on phone', () async {
       final (id, blob) = await create(c, 'A', 'pw');
-      final r = await c.request(Op.reveal, {
+      final r = await c.revealEntry({
         'entry_id': id,
         'mode': 'phone',
       }, body: blob);
@@ -428,11 +426,11 @@ void main() {
       expect(r.body, isEmpty);
       expect(rig.vault.prompts.last.action, PromptAction.totp);
       await expectLater(
-        c.request(Op.reveal, {'entry_id': id}, body: blob),
+        c.revealEntry({'entry_id': id}, body: blob),
         rpsErr(ErrorCode.policy),
       );
       // Viewing the seed on the phone itself is allowed.
-      await c.request(Op.reveal, {'entry_id': id, 'mode': 'phone'}, body: blob);
+      await c.revealEntry({'entry_id': id, 'mode': 'phone'}, body: blob);
       expect(rig.ui.shown.single.$2, _seed);
     });
 
@@ -447,6 +445,9 @@ void main() {
         rpsErr(ErrorCode.badRequest),
       );
       expect(rig.keeper.state.entries.length, 1);
+      expect(rig.vault.prompts.map((p) => p.action), [
+        PromptAction.create,
+      ], reason: 'bad seed caught on the host, before the phone prompts');
     });
 
     test('rate limit per entry', () async {
@@ -457,14 +458,14 @@ void main() {
           .entries[id]!
           .policy
           .copyWith(minIntervalSeconds: 30);
-      await c.request(Op.reveal, {'entry_id': id}, body: blob);
+      await c.revealEntry({'entry_id': id}, body: blob);
       rig.clock.advance(Duration(seconds: 10));
       await expectLater(
-        c.request(Op.reveal, {'entry_id': id}, body: blob),
+        c.revealEntry({'entry_id': id}, body: blob),
         rpsErr(ErrorCode.rateLimited),
       );
       rig.clock.advance(Duration(seconds: 21));
-      await c.request(Op.reveal, {'entry_id': id}, body: blob);
+      await c.revealEntry({'entry_id': id}, body: blob);
     });
 
     test('delete: confirm removes key + entry; decline keeps it', () async {
@@ -481,26 +482,8 @@ void main() {
       expect(rig.keeper.state.entries, isEmpty);
       expect(await rig.vault.containsKey('rps_e_$id'), isFalse);
       await expectLater(
-        c.request(Op.reveal, {'entry_id': id}, body: blob),
+        c.revealEntry({'entry_id': id}, body: blob),
         rpsErr(ErrorCode.unknownEntry),
-      );
-    });
-
-    test('create with secret typed on phone', () async {
-      rig.ui.input = b('typed-on-phone');
-      final r = await c.request(Op.create, {
-        'type': 'seed_phrase',
-        'label': 'W',
-        'input': 'phone',
-      });
-      expect(rig.ui.inputs.single.action, PromptAction.create);
-      final id = r.json['entry_id'];
-      await c.request(Op.reveal, {'entry_id': id}, body: r.body);
-      expect(rig.ui.shown.single.$2, 'typed-on-phone');
-      rig.ui.input = null;
-      await expectLater(
-        c.request(Op.create, {'type': 'note', 'label': 'N', 'input': 'phone'}),
-        rpsErr(ErrorCode.denied),
       );
     });
 
@@ -509,11 +492,10 @@ void main() {
         {'type': 'password', 'label': ''},
         {'type': 'password', 'label': 'x' * 201},
         {'type': 'wat', 'label': 'x'},
-        {'type': 'password', 'label': 'x', 'input': 'carrier-pigeon'},
         {'type': 'password', 'label': 'x', 'release': 'everyone'},
       ]) {
         await expectLater(
-          c.request(Op.create, args, body: b('s')),
+          c.createEntry(args, body: b('s')),
           rpsErr(ErrorCode.badRequest),
           reason: '$args',
         );
@@ -524,11 +506,11 @@ void main() {
       final data = Uint8List.fromList(
         List.generate(3 * 1024 * 1024 + 17, (i) => (i * 7) & 0xff),
       );
-      final r = await c.request(Op.create, {
+      final r = await c.createEntry({
         'type': 'file',
         'label': 'f.bin',
       }, body: data);
-      final back = await c.request(Op.reveal, {
+      final back = await c.revealEntry({
         'entry_id': r.json['entry_id'],
       }, body: r.body);
       expect(back.body, data);
@@ -546,10 +528,61 @@ void main() {
       final rig2 = await Rig.create(state: restored, vault: rig.vault);
       final host = restored.hosts.values.single;
       final r = await rig2.keeper.handle(
-        RpsMessage({'op': Op.reveal, 'id': 1, 'entry_id': id}, blob),
+        RpsMessage({'op': Op.unwrap, 'id': 1, 'entry_id': id}, blob),
         host,
       );
-      expect(utf8.decode(r.body), 'pw');
+      expect(utf8.decode(await openBlob(blob, r.body)), 'pw');
+    });
+
+    test('the phone only ever handles the 32-byte key', () async {
+      // wrap takes a key, never a secret.
+      await expectLater(
+        c.request(Op.wrap, {
+          'type': 'password',
+          'label': 'X',
+        }, body: b('hunter2-plaintext')),
+        rpsErr(ErrorCode.badRequest),
+      );
+      expect(rig.keeper.state.entries, isEmpty);
+      // unwrap answers with the key; the blob is opened on the host.
+      final (id, blob) = await create(c, 'A', 'hunter2');
+      final (_, start) = parseBlobHeader(blob);
+      final r = await c.request(Op.unwrap, {
+        'entry_id': id,
+      }, body: Uint8List.sublistView(blob, 0, start));
+      expect(r.body, hasLength(32));
+      expect(utf8.decode(await openBlob(blob, r.body)), 'hunter2');
+      // The old plaintext ops are gone.
+      await expectLater(
+        c.request('create', {'type': 'password', 'label': 'Y'}, body: b('p')),
+        rpsErr(ErrorCode.badRequest),
+      );
+    });
+
+    test('unwrap refused for TOTP and phone-only, before any prompt', () async {
+      final (tid, tblob) = await create(c, 'T', _seed, type: 'totp');
+      final (pid, pblob) = await create(
+        c,
+        'P',
+        'seed words',
+        type: 'seed_phrase',
+        release: 'phone_only',
+      );
+      final prompts = rig.vault.prompts.length;
+      await expectLater(
+        c.request(Op.unwrap, {'entry_id': tid}, body: tblob),
+        rpsErr(ErrorCode.policy),
+      );
+      await expectLater(
+        c.request(Op.unwrap, {'entry_id': pid}, body: pblob),
+        rpsErr(ErrorCode.policy),
+      );
+      expect(rig.vault.prompts.length, prompts);
+      // The helper falls back to showing a phone-only entry on the phone.
+      final r = await c.revealEntry({'entry_id': pid}, body: pblob);
+      expect(r.json['shown_on_phone'], isTrue);
+      expect(r.body, isEmpty);
+      expect(rig.ui.shown.single.$2, 'seed words');
     });
   });
 
@@ -572,14 +605,8 @@ void main() {
     // Pair two hosts (pairing uses ui.confirm, not the vault).
     final (_, c1) = await r.pairNewHost('h1');
     final (_, c2) = await r.pairNewHost('h2');
-    final f1 = c1.request(Op.create, {
-      'type': 'password',
-      'label': 'a',
-    }, body: b('1'));
-    final f2 = c2.request(Op.create, {
-      'type': 'password',
-      'label': 'b',
-    }, body: b('2'));
+    final f1 = c1.createEntry({'type': 'password', 'label': 'a'}, body: b('1'));
+    final f2 = c2.createEntry({'type': 'password', 'label': 'b'}, body: b('2'));
     while (gate.length < 2) {
       await Future<void>.delayed(Duration(milliseconds: 5));
       for (final g in gate) {

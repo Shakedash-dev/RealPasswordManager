@@ -50,9 +50,21 @@ class RpsMessage {
 }
 
 /// Wire op names.
+///
+/// The phone never receives or returns a host-released plaintext: the host
+/// encrypts and decrypts, the phone only wraps and unwraps the entry's DEK
+/// with its Keystore key (ARCHITECTURE.md section 6).
 abstract final class Op {
   static const ping = 'ping';
-  static const create = 'create';
+
+  /// body = new DEK (32 bytes) -> new entry; returns the wrapped DEK.
+  static const wrap = 'wrap';
+
+  /// body = blob header -> the entry's DEK (after the user approves).
+  static const unwrap = 'unwrap';
+
+  /// body = whole blob -> the phone decrypts and DISPLAYS it (phone_only
+  /// entries, `rps show --show-on-phone`). Nothing comes back.
   static const reveal = 'reveal';
   static const totp = 'totp';
   static const delete = 'delete';

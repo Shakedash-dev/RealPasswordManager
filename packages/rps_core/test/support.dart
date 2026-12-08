@@ -8,21 +8,13 @@ Uint8List b(String s) => Uint8List.fromList(utf8.encode(s));
 
 class TestUi implements KeeperUi {
   bool confirmAnswer = true;
-  Uint8List? input;
   final confirms = <Prompt>[];
-  final inputs = <Prompt>[];
   final shown = <(Prompt, String)>[];
 
   @override
   Future<bool> confirm(Prompt p) async {
     confirms.add(p);
     return confirmAnswer;
-  }
-
-  @override
-  Future<Uint8List?> inputSecret(Prompt p) async {
-    inputs.add(p);
-    return input == null ? null : Uint8List.fromList(input!);
   }
 
   @override

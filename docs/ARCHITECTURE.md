@@ -3,6 +3,9 @@
 Goal: an infostealer on the **host** (laptop) must not get your vault by waiting for you to unlock it.
 Model: secrets are ciphertext on the host. Keys live on the **keeper** (phone) and each secret needs its own
 user-approved key operation. Attacker needs both devices, and gets only what you reveal while they are watching.
+Encryption and decryption happen on the device that uses the secret, normally the host: the host types the secret,
+encrypts it, and later decrypts it. The phone only wraps and unwraps a per-secret key and never sees host-released
+secrets (owner's decision, Dec 2026; before that the phone encrypted and decrypted).
 
 ## 1. Threat model
 
@@ -12,6 +15,7 @@ user-approved key operation. Attacker needs both devices, and gets only what you
 | Resident malware on host (RAT), long window | Every secret revealed during the window, plus the ability to request reveals | Reduced, not blocked |
 | Stolen phone, locked | Nothing (Keystore keys need biometric per use) | Blocked |
 | Stolen phone + host | Entries the attacker can biometric-approve | Needs your biometric |
+| Malware inside the keeper app on the phone | DEKs unwrapped while it is there, never the blobs (they live on the host), never host-released plaintext. Does see TOTP seeds and `phone_only` secrets when used (decrypted on the phone) | Blocked without the host's blobs |
 | Relay operator / network attacker | Ciphertext, timing, IP addresses, sizes. Can drop or delay messages | Cannot read or forge (Noise end to end). Can deny service |
 | Malicious host asks phone to reveal entry X while UI shows Y | Phone shows label from its OWN registry, not host text | Blocked |
 
@@ -47,8 +51,13 @@ DEK                   random 256-bit per entry, wrapped by K_e (AAD = entry_id |
 payload               encrypted with DEK, chunked STREAM construction (XChaCha20-Poly1305), 64 KiB chunks
 ```
 
-Why envelope: Keystore GCM cannot stream large files, and one biometric auth covers exactly one `K_e` operation (unwrap),
-after which the keeper decrypts chunks in memory. Same path for 20-byte passwords and 2 GB files.
+Why envelope: Keystore GCM cannot stream large files, and one biometric auth covers exactly one `K_e` operation. The
+host makes the DEK and encrypts the payload; the keeper wraps the DEK with `K_e`. To read, the keeper unwraps the DEK
+after approval and returns it; the host decrypts. Only the blob header (wrapped DEK) travels to the phone, so a 2 GB
+file costs the same relay traffic as a password. A DEK opens exactly one blob, so releasing it to the host exposes no
+more than releasing that blob's plaintext.
+Exceptions, decrypted on the phone: TOTP seeds (the phone computes codes; the seed is never released) and
+`phone_only` entries or `rps show --show-on-phone` (shown on the phone, nothing returned).
 
 No master key exists. There is no operation that decrypts "everything". Bulk export is a separate explicit flow (section 8).
 
@@ -91,8 +100,9 @@ data, after restarts) with no addresses and no re-pairing.
 
 | Request | Phone does | Returns |
 |---|---|---|
-| `create{type,label,meta,plaintext?}` | New K_e + DEK, encrypt (plaintext from host OR typed on phone) | `blob`, `entry_id` |
-| `reveal{entry_id,blob,mode,reason}` | Prompt (label from registry) -> unwrap -> decrypt | plaintext (mode `host`) or shows on phone (`phone`) |
+| `wrap{type,label,release?,reason}` + DEK | New K_e, prompt, wrap the DEK (host made the DEK and encrypts the blob itself) | wrapped DEK, `entry_id`, recovery pub |
+| `unwrap{entry_id,reason}` + blob header | Prompt (label from registry) -> unwrap. Refused for TOTP and `phone_only` | DEK (host decrypts) |
+| `reveal{entry_id,reason}` + blob | Prompt -> unwrap -> decrypt -> show on phone | nothing |
 | `totp{entry_id,blob}` | Prompt -> unwrap seed -> compute code | 6-8 digit code only. Seed never leaves |
 | `delete{entry_id}` | Prompt -> delete K_e | ok |
 | `ping` | none | keeper name, version |
@@ -115,8 +125,9 @@ Types: `password`, `totp`, `note`, `seed_phrase`, `file`, `bytes`.
 
 ## 8. Recovery (optional, milestone 5)
 
-User generates a recovery keypair (X25519), keeps the private key **offline** (printed / USB). Public key goes on the phone;
-every new blob carries `recovery_wrap = HPKE(recovery_pub, DEK)`. Needs no auth to write, so no extra prompts.
+User generates a recovery keypair (X25519), keeps the private key **offline** (printed / USB). Public key goes on the phone,
+which hands it to the host in each `wrap` answer; the host adds `recovery_wrap = HPKE(recovery_pub, DEK)` to the blob it
+builds. Needs no private key to write, so no extra prompts and nothing to steal on either device.
 Trade-off: host blobs + recovery private key = everything. Strictly opt-in, off by default.
 
 ## 9. Milestones

@@ -54,11 +54,6 @@ ArgParser _parser() {
     ..addOption('file', help: 'Read the secret from this file')
     ..addFlag('stdin', negatable: false, help: 'Read the secret from stdin')
     ..addFlag(
-      'on-phone',
-      negatable: false,
-      help: 'Type the secret on the phone',
-    )
-    ..addFlag(
       'phone-only',
       negatable: false,
       help: 'Never release to a host; show on phone only',
@@ -103,11 +98,11 @@ Usage: rps [--relay URL] <command> [options]
   pair [--name N]      Show a QR code; scan it with RPS Keeper on the phone (once)
   ping                 Check the phone is reachable
   ls [--json]          List labels (never secrets)
-  add <label>          Store a secret (prompted, --stdin, --file F or --on-phone)
+  add <label>          Store a secret (prompted, --stdin or --file F); encrypted here
                          -t password|totp|note|seed_phrase|file|bytes  --url U --tag T --phone-only
   get <label>          Release a secret: --stdout | --clip | --type | --out FILE  [--reason R]
                          default: --clip on a terminal, --stdout when piped
-  show <label>         Display the secret on the phone only
+  show <label>         Display the secret here (cleared after 30 s); --show-on-phone
   totp <label>         Get the current code (the seed never leaves the phone) [--clip]
   rm <label>           Delete on the phone (confirm there) and locally
   keeper               Show the paired phone and relay
@@ -481,8 +476,7 @@ int _ls(HostStore store, ArgResults c) {
 
 bool _isText(SecretType t) => t != SecretType.file && t != SecretType.bytes;
 
-Future<Uint8List?> _readSecret(ArgResults c, SecretType type) async {
-  if (c['on-phone'] == true) return null;
+Future<Uint8List> _readSecret(ArgResults c, SecretType type) async {
   if (c['file'] != null) {
     final f = File(c['file'] as String);
     if (!f.existsSync()) throw _Usage('no such file: ${f.path}');
@@ -521,30 +515,23 @@ Future<int> _add(HostStore store, ArgResults c, _Net addrOverride) async {
     throw _Usage('an entry named "$label" already exists');
   }
   final secret = await _readSecret(c, type);
-  if (secret != null && secret.isEmpty) throw _Usage('empty secret');
+  if (secret.isEmpty) throw _Usage('empty secret');
   return _withKeeper(store, addrOverride, (client, k) async {
     final RpsMessage r;
     try {
-      r = await client.request(
-        Op.create,
+      // Encrypted on this computer; the phone only wraps the key.
+      r = await client.createEntry(
         {
           'type': typeToWire(type),
           'label': label,
-          'input': secret == null ? 'phone' : 'host',
           if (c['phone-only'] == true) 'release': 'phone_only',
           'reason': ?c['reason'],
         },
         body: secret,
-        timeout: const Duration(minutes: 3),
-        onMatchCode: (code) => waitingFor(
-          secret == null
-              ? 'Type the secret on ${k.name}'
-              : 'Approve on ${k.name}',
-          code,
-        ),
+        onMatchCode: (code) => waitingFor('Approve on ${k.name}', code),
       );
     } finally {
-      secret?.fillRange(0, secret.length, 0);
+      secret.fillRange(0, secret.length, 0);
     }
     final id = r.json['entry_id'] as String;
     store.addEntry(
@@ -591,8 +578,7 @@ Future<int> _get(HostStore store, ArgResults c, _Net addrOverride) async {
   }
   final blob = store.readBlob(e.id);
   return _withKeeper(store, addrOverride, (client, k) async {
-    final r = await client.request(
-      Op.reveal,
+    final r = await client.revealEntry(
       {'entry_id': e.id, 'mode': 'host', 'reason': ?c['reason']},
       body: blob,
       onMatchCode: (code) =>
@@ -641,6 +627,7 @@ Future<int> _show(HostStore store, ArgResults c, _Net addrOverride) async {
     stderr.writeln(
       '"${e.label}" is phone-only; it will be shown on the phone.',
     );
+    onPhone = true;
   }
   if (!onPhone && !_isText(e.type)) {
     throw _Usage(
@@ -650,8 +637,7 @@ Future<int> _show(HostStore store, ArgResults c, _Net addrOverride) async {
   }
   final blob = store.readBlob(e.id);
   return _withKeeper(store, addrOverride, (client, k) async {
-    final r = await client.request(
-      Op.reveal,
+    final r = await client.revealEntry(
       {
         'entry_id': e.id,
         'mode': onPhone ? 'phone' : 'host',

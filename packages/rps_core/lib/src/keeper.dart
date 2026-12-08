@@ -24,9 +24,6 @@ abstract interface class KeeperUi {
 
   /// Display a phone_only secret on screen. Must not return the plaintext.
   Future<void> showSecret(Prompt p, Uint8List plaintext);
-
-  /// User types/pastes a secret on the phone. null = cancelled.
-  Future<Uint8List?> inputSecret(Prompt p);
 }
 
 /// QR payload for pairing. psk is single-use and expires.
@@ -450,7 +447,7 @@ class Keeper {
       final eid = req.json['entry_id'];
       final label =
           (eid is String ? state.entries[eid]?.label : null) ??
-          (op == Op.create && req.json['label'] is String
+          (op == Op.wrap && req.json['label'] is String
               ? req.json['label'] as String
               : null);
       RpsMessage resp;
@@ -474,17 +471,25 @@ class Keeper {
           'internal error (${e.runtimeType})',
         );
       }
-      if (op != Op.ping) {
+      final err = resp.json['error'];
+      // The phone_only refusal of unwrap is routing (the host retries with
+      // reveal, which is audited), not an event.
+      final routing =
+          op == Op.unwrap && err is Map && err['message'] == 'phone_only';
+      if (op != Op.ping && !routing) {
         final ok = resp.json['ok'] == true;
-        final err = resp.json['error'];
+        // Audit names predate the wrap/unwrap ops; keep them stable.
         _audit(
-          op == Op.reveal && resp.json['shown_on_phone'] == true
-              ? 'show'
-              : '$op',
+          switch (op) {
+            Op.wrap => 'create',
+            Op.unwrap => 'reveal',
+            Op.reveal => 'show',
+            _ => '$op',
+          },
           ok ? 'approved' : (err is Map ? '${err['code']}' : 'error'),
           host: host,
           label: label,
-          entryId: ok && op == Op.create
+          entryId: ok && op == Op.wrap
               ? resp.json['entry_id'] as String?
               : (eid is String ? eid : null),
           detail: ok ? null : (err is Map ? '${err['message']}' : null),
@@ -521,8 +526,10 @@ class Keeper {
               ? null
               : await recoveryFingerprint(state.recoveryPub!),
         });
-      case Op.create:
-        return _create(id, j, req.body, host);
+      case Op.wrap:
+        return _wrap(id, j, req.body, host);
+      case Op.unwrap:
+        return _unwrap(id, j, req.body, host);
       case Op.reveal:
         return _reveal(id, j, req.body, host);
       case Op.totp:
@@ -605,10 +612,14 @@ class Keeper {
     }
   }
 
-  Future<RpsMessage> _create(
+  /// New entry. The host made the DEK and encrypts the secret itself; the
+  /// phone creates the entry's Keystore key, wraps the DEK with it (one
+  /// biometric) and returns the wrapped DEK plus, if recovery is on, the
+  /// recovery public key for the host to add its own wrap.
+  Future<RpsMessage> _wrap(
     Object? id,
     Map<String, dynamic> j,
-    Uint8List body,
+    Uint8List dek,
     TrustedHost host,
   ) async {
     final type = typeFromWire(j['type']);
@@ -616,9 +627,8 @@ class Keeper {
     if (label is! String || label.trim().isEmpty || label.length > _maxLabel) {
       throw RpsError(ErrorCode.badRequest, 'bad label');
     }
-    final input = j['input'] ?? (body.isEmpty ? 'phone' : 'host');
-    if (input != 'host' && input != 'phone') {
-      throw RpsError(ErrorCode.badRequest, 'bad input');
+    if (dek.length != 32) {
+      throw RpsError(ErrorCode.badRequest, 'body must be a 32-byte key');
     }
     var policy = Policy.defaultFor(type);
     // Host may only make policy stricter, never looser.
@@ -644,65 +654,77 @@ class Keeper {
     );
 
     return _guarded(host, null, () async {
-      final Uint8List plaintext;
-      if (input == 'phone') {
-        final p = await ui.inputSecret(prompt);
-        if (p == null) throw VaultDenied('cancelled');
-        plaintext = p;
-      } else {
-        plaintext = body;
-      }
+      await vault.createKey(rec.alias, policy.auth);
       try {
-        if (type == SecretType.totp) {
-          try {
-            TotpParams.parseBytes(plaintext);
-          } on FormatException catch (e) {
-            throw RpsError(
-              ErrorCode.badRequest,
-              'bad TOTP secret: ${e.message}',
-            );
-          }
-        }
-        await vault.createKey(rec.alias, policy.auth);
-        final dek = _random(32);
-        try {
-          final wrapped = await vault.seal(
-            rec.alias,
-            dek,
-            BlobHeader.wrapAad(rec.id),
-            prompt,
-          );
-          final rp = state.recoveryPub;
-          final blob = await sealBlob(
-            entryId: rec.id,
-            type: type,
-            wrappedDek: wrapped,
-            dek: dek,
-            plaintext: plaintext,
-            recoveryWrap: rp == null
-                ? null
-                : await recoveryWrapDek(rp, rec.id, dek),
-          );
-          state.entries[rec.idHex] = rec;
-          await _persist();
-          return okResponse(id, {
-            'entry_id': rec.idHex,
-            'type': typeToWire(type),
-            'release': releaseToWire(policy.release),
-            'recovery': rp != null,
-          }, blob);
-        } catch (_) {
-          await vault.deleteKey(rec.alias);
-          rethrow;
-        } finally {
-          wipe(dek);
-        }
-      } finally {
-        if (input == 'phone') wipe(plaintext);
+        final wrapped = await vault.seal(
+          rec.alias,
+          dek,
+          BlobHeader.wrapAad(rec.id),
+          prompt,
+        );
+        state.entries[rec.idHex] = rec;
+        await _persist();
+        final rp = state.recoveryPub;
+        return okResponse(id, {
+          'entry_id': rec.idHex,
+          'type': typeToWire(type),
+          'release': releaseToWire(policy.release),
+          'recovery_pub': rp == null ? null : hexEncode(rp),
+        }, Uint8List.fromList(wrapped));
+      } catch (_) {
+        await vault.deleteKey(rec.alias);
+        rethrow;
       }
     });
   }
 
+  /// Host-side reveal: after approval, returns the entry's DEK; the host
+  /// decrypts its own blob. Only the blob header is needed. Refused for
+  /// TOTP seeds (the phone computes codes) and phone_only entries (the host
+  /// then asks for `reveal`, which shows it on the phone), before any prompt.
+  Future<RpsMessage> _unwrap(
+    Object? id,
+    Map<String, dynamic> j,
+    Uint8List header,
+    TrustedHost host,
+  ) async {
+    final rec = _lookup(j);
+    final h = _checkBlob(rec, header);
+    if (rec.type == SecretType.totp) {
+      throw RpsError(
+        ErrorCode.policy,
+        'TOTP seeds never leave the phone; use totp',
+      );
+    }
+    if (rec.policy.release == Release.phoneOnly) {
+      throw RpsError(ErrorCode.policy, 'phone_only');
+    }
+    final prompt = Prompt(
+      action: PromptAction.reveal,
+      label: rec.label,
+      type: rec.type,
+      hostName: host.name,
+      hostNote: _note(j),
+      matchCode: j['_match'] as String?,
+    );
+    return _guarded(host, rec, () async {
+      if (!await vault.containsKey(rec.alias)) {
+        throw RpsError(ErrorCode.internal, 'key missing on phone');
+      }
+      final raw = await vault.open(
+        rec.alias,
+        h.wrappedDek,
+        BlobHeader.wrapAad(rec.id),
+        prompt,
+      );
+      final dek = Uint8List.fromList(raw);
+      wipe(raw);
+      return okResponse(id, {}, dek); // serve() wipes the body once sent
+    });
+  }
+
+  /// Phone-side display: the phone decrypts the blob and shows it; nothing
+  /// is returned to the host.
   Future<RpsMessage> _reveal(
     Object? id,
     Map<String, dynamic> j,
@@ -710,18 +732,9 @@ class Keeper {
     TrustedHost host,
   ) async {
     final rec = _lookup(j);
-    final mode = revealModeFromWire(j['mode'] ?? 'host');
     final h = _checkBlob(rec, blob);
-    if (rec.type == SecretType.totp && mode == RevealMode.host) {
-      throw RpsError(
-        ErrorCode.policy,
-        'TOTP seeds never leave the phone; use totp',
-      );
-    }
-    final toPhone =
-        mode == RevealMode.phone || rec.policy.release == Release.phoneOnly;
     final prompt = Prompt(
-      action: toPhone ? PromptAction.showOnPhone : PromptAction.reveal,
+      action: PromptAction.showOnPhone,
       label: rec.label,
       type: rec.type,
       hostName: host.name,
@@ -730,7 +743,6 @@ class Keeper {
     );
     return _guarded(host, rec, () async {
       final pt = await _decrypt(rec, h, blob, prompt);
-      if (!toPhone) return okResponse(id, {'shown_on_phone': false}, pt);
       try {
         await ui.showSecret(prompt, pt);
       } finally {

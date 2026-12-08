@@ -31,8 +31,6 @@ class _Ui implements KeeperUi {
   @override
   Future<bool> confirm(Prompt p) async => true;
   @override
-  Future<Uint8List?> inputSecret(Prompt p) async => null;
-  @override
   Future<void> showSecret(Prompt p, Uint8List plaintext) async {}
 }
 
@@ -169,7 +167,7 @@ void main() {
         ('seed_phrase', 'Hardware wallet', 'a b c'),
         ('file', 'id_ed25519', 'k'),
       ]) {
-        await cl.request(Op.create, {
+        await cl.createEntry({
           'type': type,
           'label': label,
         }, body: Uint8List.fromList(body.codeUnits));
@@ -290,7 +288,7 @@ void main() {
     await drive(t, () async {
       final cl = await paired;
       // More controller updates right after pairing (state save, audit).
-      await cl.request(Op.create, {
+      await cl.createEntry({
         'type': 'password',
         'label': 'x',
       }, body: Uint8List.fromList([1]));

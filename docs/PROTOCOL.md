@@ -67,8 +67,16 @@ Errors: `{"ok":false,"error":{"code":..,"message":..}}` with codes
 |---|---|---|---|
 | `ping` | - | - | - (`name`, `version`, `recovery` = fingerprint or null) |
 | `pair_hello` | `name` | - | - |
-| `create` | `type`, `label`, `input`=host/phone, `release`?=phone_only, `reason`? | plaintext (input=host) | blob (`entry_id`, `type`, `release`, `recovery` bool) |
-| `reveal` | `entry_id`, `mode`=host/phone, `reason`? | blob | plaintext if released to host, else empty (`shown_on_phone`) |
+| `wrap` | `type`, `label`, `release`?=phone_only, `reason`? | new DEK, exactly 32 bytes | wrapped DEK (`entry_id`, `type`, `release`, `recovery_pub` hex or null) |
+| `unwrap` | `entry_id`, `reason`? | blob header (or whole blob) | DEK, 32 bytes |
+| `reveal` | `entry_id`, `reason`? | whole blob | - (`shown_on_phone`: true); the phone displays it |
+
+The host encrypts and decrypts (`rps_core/lib/src/host_crypto.dart`): for `add` it makes a random DEK, sends it in
+`wrap`, and builds the blob itself with `sealBlob(entry_id, type, wrapped_dek, dek, plaintext, recovery_wrap)`,
+where `recovery_wrap = HPKE(recovery_pub, DEK)` when the phone returned a key. For `get`/`show` it sends the
+header in `unwrap` and opens the blob with the returned DEK. The blob format is unchanged, so blobs created when
+the phone did the encryption still open. The phone never receives or returns a host-released plaintext; the old
+`create` and host-mode `reveal` are gone (`bad_request`).
 | `totp` | `entry_id`, `reason`? | blob | - (`code`, `valid_for`) |
 | `delete` | `entry_id`, `reason`? | - | - |
 
@@ -77,8 +85,9 @@ Keeper rules (all enforced in `rps_core/lib/src/keeper.dart`, tested in `keeper_
   untrusted "host says" text, control chars stripped, 200 chars max.
 - Before prompting: blob header must parse, its `entry_id` and `type` must match the registry.
   After prompting: DEK unwrap is bound to the entry (per-entry K_e + AAD), payload is authenticated.
-- `phone_only` entries are displayed on the phone whatever `mode` says. TOTP seeds are never
-  released to a host (`policy` error); only codes are. Host may make policy stricter, never looser.
+- `unwrap` is refused (`policy`, before any prompt) for TOTP seeds (only codes leave the phone) and for
+  `phone_only` entries (message `phone_only`; the host then sends `reveal`, which shows it on the phone).
+  Host may make policy stricter, never looser. A TOTP seed's format is checked on the host before `wrap`.
 - `min_interval` per entry is checked before each prompt (in-memory clock).
 - All user prompts are serialized globally across connections.
 - Per host: at most 10 prompts per minute, and 3 consecutive denials pause that host for 5 minutes
@@ -88,7 +97,8 @@ Keeper rules (all enforced in `rps_core/lib/src/keeper.dart`, tested in `keeper_
 
 - Generated on the phone. The private key is shown once as 56 base32 chars in 14 groups (32-byte
   X25519 key + 3-byte checksum) and must be retyped in part. Only the public key is stored.
-- Blobs created afterwards carry `recovery_wrap = HPKE(pub, DEK)`, RFC 9180 base mode,
+- Blobs created afterwards carry `recovery_wrap = HPKE(pub, DEK)` (added by the host, which gets `pub` from
+  the phone's `wrap` answer), RFC 9180 base mode,
   DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20-Poly1305,
   info = "RPS1 recovery", aad = `magic | version | entry_id`. KAT-tested against the RFC vectors.
 - `rps recover --out DIR` decrypts every wrapped blob with the key. No phone is involved.

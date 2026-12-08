@@ -35,7 +35,7 @@ void main() {
       () async {
         final r = await _rig();
         final (_, c) = await r.pairNewHost();
-        final before = await c.request(Op.create, {
+        final before = await c.createEntry({
           'type': 'password',
           'label': 'old',
         }, body: b('old-pw'));
@@ -46,7 +46,7 @@ void main() {
         final ping = await c.request(Op.ping, {});
         expect(ping.json['recovery'], await recoveryFingerprint(rk.pk));
 
-        final made = await c.request(Op.create, {
+        final made = await c.createEntry({
           'type': 'password',
           'label': 'new',
         }, body: b('new-pw'));
@@ -71,7 +71,7 @@ void main() {
           throwsA(isA<RecoveryException>()),
         );
         // Normal path still works.
-        final back = await c.request(Op.reveal, {
+        final back = await c.revealEntry({
           'entry_id': made.json['entry_id'],
         }, body: made.body);
         expect(utf8.decode(back.body), 'new-pw');
@@ -83,11 +83,11 @@ void main() {
       final (_, c) = await r.pairNewHost();
       final rk = await HpkeKeyPair.generate();
       await r.keeper.setRecoveryKey(rk.pk);
-      final a = await c.request(Op.create, {
+      final a = await c.createEntry({
         'type': 'password',
         'label': 'a',
       }, body: b('A'));
-      final bb = await c.request(Op.create, {
+      final bb = await c.createEntry({
         'type': 'password',
         'label': 'b',
       }, body: b('B'));
@@ -117,7 +117,7 @@ void main() {
         expect(s.recoveryPub, rk.pk);
         await r.keeper.setRecoveryKey(null);
         final (_, c) = await r.pairNewHost();
-        final m = await c.request(Op.create, {
+        final m = await c.createEntry({
           'type': 'note',
           'label': 'n',
         }, body: b('x'));
@@ -131,18 +131,18 @@ void main() {
       final log = <AuditEvent>[];
       final r = await _rig(log: log);
       final (_, c) = await r.pairNewHost('lap');
-      final m = await c.request(Op.create, {
+      final m = await c.createEntry({
         'type': 'password',
         'label': 'Bank',
       }, body: b('pw'));
       final id = m.json['entry_id'] as String;
-      await c.request(Op.reveal, {
+      await c.revealEntry({
         'entry_id': id,
         'reason': 'lying note',
       }, body: m.body);
       r.approve = false;
       await expectLater(
-        c.request(Op.reveal, {'entry_id': id}, body: m.body),
+        c.revealEntry({'entry_id': id}, body: m.body),
         rpsErr(ErrorCode.denied),
       );
       r.approve = true;
@@ -243,23 +243,21 @@ void main() {
           ),
         );
         final (hk, c) = await r.pairNewHost();
-        final m = await c.request(Op.create, {
+        final m = await c.createEntry({
           'type': 'password',
           'label': 'A',
         }, body: b('pw'));
         r.approve = false;
         for (var i = 0; i < 3; i++) {
           await expectLater(
-            c.request(Op.reveal, {
-              'entry_id': m.json['entry_id'],
-            }, body: m.body),
+            c.revealEntry({'entry_id': m.json['entry_id']}, body: m.body),
             rpsErr(ErrorCode.denied),
           );
         }
         r.approve = true;
         final prompts = r.vault.prompts.length;
         await expectLater(
-          c.request(Op.reveal, {'entry_id': m.json['entry_id']}, body: m.body),
+          c.revealEntry({'entry_id': m.json['entry_id']}, body: m.body),
           rpsErr(ErrorCode.rateLimited),
         );
         expect(
@@ -269,49 +267,43 @@ void main() {
         );
         expect(r.keeper.lockoutFor(hk.pub), isNotNull);
         r.clock.advance(const Duration(minutes: 5, seconds: 1));
-        await c.request(Op.reveal, {
-          'entry_id': m.json['entry_id'],
-        }, body: m.body);
+        await c.revealEntry({'entry_id': m.json['entry_id']}, body: m.body);
 
         r.approve = false;
         for (var i = 0; i < 3; i++) {
           await expectLater(
-            c.request(Op.reveal, {
-              'entry_id': m.json['entry_id'],
-            }, body: m.body),
+            c.revealEntry({'entry_id': m.json['entry_id']}, body: m.body),
             rpsErr(ErrorCode.denied),
           );
         }
         r.keeper.clearLockouts();
         r.approve = true;
-        await c.request(Op.reveal, {
-          'entry_id': m.json['entry_id'],
-        }, body: m.body);
+        await c.revealEntry({'entry_id': m.json['entry_id']}, body: m.body);
       },
     );
 
     test('an approval resets the denial count', () async {
       final r = await _rig(limits: const KeeperLimits(denialsBeforeLockout: 2));
       final (_, c) = await r.pairNewHost();
-      final m = await c.request(Op.create, {
+      final m = await c.createEntry({
         'type': 'password',
         'label': 'A',
       }, body: b('pw'));
       final req = {'entry_id': m.json['entry_id']};
       r.approve = false;
       await expectLater(
-        c.request(Op.reveal, req, body: m.body),
+        c.revealEntry(req, body: m.body),
         rpsErr(ErrorCode.denied),
       );
       r.approve = true;
-      await c.request(Op.reveal, req, body: m.body);
+      await c.revealEntry(req, body: m.body);
       r.approve = false;
       await expectLater(
-        c.request(Op.reveal, req, body: m.body),
+        c.revealEntry(req, body: m.body),
         rpsErr(ErrorCode.denied),
       );
       r.approve = true;
-      await c.request(Op.reveal, req, body: m.body); // not locked
+      await c.revealEntry(req, body: m.body); // not locked
     });
 
     test('per-host prompts per minute; other hosts unaffected', () async {
@@ -320,20 +312,20 @@ void main() {
       );
       final (_, c1) = await r.pairNewHost('h1');
       final (_, c2) = await r.pairNewHost('h2');
-      final m = await c1.request(Op.create, {
+      final m = await c1.createEntry({
         'type': 'password',
         'label': 'A',
       }, body: b('pw'));
       final req = {'entry_id': m.json['entry_id']};
-      await c1.request(Op.reveal, req, body: m.body);
-      await c1.request(Op.reveal, req, body: m.body);
+      await c1.revealEntry(req, body: m.body);
+      await c1.revealEntry(req, body: m.body);
       await expectLater(
-        c1.request(Op.reveal, req, body: m.body),
+        c1.revealEntry(req, body: m.body),
         rpsErr(ErrorCode.rateLimited),
       );
-      await c2.request(Op.reveal, req, body: m.body);
+      await c2.revealEntry(req, body: m.body);
       r.clock.advance(const Duration(seconds: 61));
-      await c1.request(Op.reveal, req, body: m.body);
+      await c1.revealEntry(req, body: m.body);
     });
   });
 
@@ -354,8 +346,7 @@ void main() {
           onMatchCode: hostCodes.add,
         );
         expect(r.ui.confirms.single.matchCode, hostCodes.single);
-        final m = await c.request(
-          Op.create,
+        final m = await c.createEntry(
           {'type': 'password', 'label': 'A'},
           body: b('pw'),
           onMatchCode: hostCodes.add,
@@ -363,8 +354,7 @@ void main() {
         expect(r.vault.prompts.last.matchCode, hostCodes.last);
         final seen = <String>{};
         for (var i = 0; i < 8; i++) {
-          await c.request(
-            Op.reveal,
+          await c.revealEntry(
             {'entry_id': m.json['entry_id']},
             body: m.body,
             onMatchCode: hostCodes.add,
@@ -388,21 +378,19 @@ void main() {
         );
         final (hk, c1) = await r.pairNewHost();
         final c2 = await r.session(hk);
-        final m = await c1.request(Op.create, {
+        final m = await c1.createEntry({
           'type': 'password',
           'label': 'A',
         }, body: b('pw'));
         var differ = 0;
         for (var i = 0; i < 10; i++) {
           String? a, bb;
-          await c1.request(
-            Op.reveal,
+          await c1.revealEntry(
             {'entry_id': m.json['entry_id']},
             body: m.body,
             onMatchCode: (x) => a = x,
           );
-          await c2.request(
-            Op.reveal,
+          await c2.revealEntry(
             {'entry_id': m.json['entry_id']},
             body: m.body,
             onMatchCode: (x) => bb = x,
@@ -417,8 +405,7 @@ void main() {
       final r = await _rig();
       final (_, c) = await r.pairNewHost();
       String? real;
-      await c.request(
-        Op.create,
+      await c.createEntry(
         {'type': 'password', 'label': 'A', '_match': 'xx'},
         body: b('pw'),
         onMatchCode: (x) => real = x,

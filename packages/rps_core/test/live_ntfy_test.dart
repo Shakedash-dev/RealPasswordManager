@@ -52,11 +52,11 @@ void main() {
         hostKey: hk,
         keeperPub: pub,
       );
-      final created = await c.request(Op.create, {
+      final created = await c.createEntry({
         'type': 'password',
         'label': 'L',
       }, body: b('live-pw'));
-      final r = await c.request(Op.reveal, {
+      final r = await c.revealEntry({
         'entry_id': created.json['entry_id'],
         'mode': 'host',
       }, body: created.body);

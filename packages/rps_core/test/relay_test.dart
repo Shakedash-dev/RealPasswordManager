@@ -122,11 +122,11 @@ void main() {
       expect(host.relayOut, p.k2h);
 
       final c = await session(p.h2k, p.k2h);
-      final created = await c.request(Op.create, {
+      final created = await c.createEntry({
         'type': 'password',
         'label': 'GitHub',
       }, body: b('hunter2'));
-      final r = await c.request(Op.reveal, {
+      final r = await c.revealEntry({
         'entry_id': created.json['entry_id'],
         'mode': 'host',
       }, body: created.body);
@@ -134,21 +134,37 @@ void main() {
       await c.close();
     });
 
-    test('large secret is chunked under the relay message limit', () async {
-      final p = await pair();
-      final c = await session(p.h2k, p.k2h);
-      final big = Uint8List.fromList(List.generate(100000, (i) => i % 251));
-      final created = await c.request(Op.create, {
-        'type': 'file',
-        'label': 'blob',
-      }, body: big);
-      final r = await c.request(Op.reveal, {
-        'entry_id': created.json['entry_id'],
-        'mode': 'host',
-      }, body: created.body);
-      expect(r.body, big);
-      await c.close();
-    });
+    test(
+      'large file: data stays off the relay, except to show on phone',
+      () async {
+        final p = await pair();
+        final c = await session(p.h2k, p.k2h);
+        final big = Uint8List.fromList(
+          List.generate(100000, (i) => 0x61 + i % 26),
+        );
+        final created = await c.createEntry({
+          'type': 'file',
+          'label': 'blob',
+        }, body: big);
+        final before = relay.published;
+        final r = await c.revealEntry({
+          'entry_id': created.json['entry_id'],
+          'mode': 'host',
+        }, body: created.body);
+        expect(r.body, big);
+        // Only the header goes to the phone and only the key comes back: the
+        // 100 KB never crosses the relay (it would be ~45 messages each way).
+        expect(relay.published - before, lessThan(6));
+        // Showing it on the phone sends the whole blob, chunked under the
+        // 4096-byte limit (MemoryRelay throws on anything larger).
+        await c.revealEntry({
+          'entry_id': created.json['entry_id'],
+          'mode': 'phone',
+        }, body: created.body);
+        expect(rig.ui.shown.single.$2, utf8.decode(big));
+        await c.close();
+      },
+    );
 
     test('two sessions at once', () async {
       final p = await pair();

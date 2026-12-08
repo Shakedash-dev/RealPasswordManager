@@ -8,8 +8,8 @@ import 'nav.dart';
 import 'theme.dart';
 
 String verbFor(PromptAction a) => switch (a) {
-  PromptAction.create => 'Save on this phone',
-  PromptAction.reveal => 'Send to computer',
+  PromptAction.create => 'Lock a new secret',
+  PromptAction.reveal => 'Unlock on computer',
   PromptAction.showOnPhone => 'Show on this phone',
   PromptAction.totp => 'Send a one-time code',
   PromptAction.delete => 'Delete for good',
@@ -98,12 +98,13 @@ class RequestView extends StatelessWidget {
 
 String _consequence(Prompt p) => switch (p.action) {
   PromptAction.reveal =>
-    'Your fingerprint unlocks only this secret. It goes to ${p.hostName} over the encrypted link. Nothing else is decrypted.',
+    'Your fingerprint unlocks the key to this one secret. ${p.hostName} decrypts it; this phone never sees it.',
   PromptAction.showOnPhone =>
     'It appears on this screen only and is never sent.',
   PromptAction.totp =>
-    'Only the 6-8 digit code is sent. The seed stays on this phone.',
-  PromptAction.create => 'A new hardware key is made for this secret alone.',
+    'Only the 6-8 digit code is sent. The seed is never sent to the computer.',
+  PromptAction.create =>
+    'A new hardware key locks this secret alone. It was typed on ${p.hostName} and is encrypted there; this phone never sees it.',
   PromptAction.delete => 'The key is destroyed. The copy on the computer becomes unreadable for good.',
   PromptAction.pair =>
     '${p.hostName} will be able to ask for secrets. Every request still needs you.',
