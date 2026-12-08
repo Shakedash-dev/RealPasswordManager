@@ -215,3 +215,15 @@ Future<Uint8List> openBlob(Uint8List blob, Uint8List dek) async {
   if (!sawLast) throw BlobFormatException('no chunks');
   return out.toBytes();
 }
+
+/// Best-effort zeroing of key material or plaintext. Never throws: a buffer
+/// may be read-only (Flutter's platform channel returns unmodifiable views on
+/// Android), and failing to wipe must not fail the operation.
+void wipe(List<int>? b) {
+  if (b == null) return;
+  try {
+    b.fillRange(0, b.length, 0);
+  } on UnsupportedError {
+    // read-only: nothing we can do from Dart
+  }
+}

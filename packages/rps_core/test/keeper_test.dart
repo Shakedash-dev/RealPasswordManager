@@ -32,6 +32,22 @@ void main() {
     return (r.json['entry_id'] as String, r.body);
   }
 
+  // Regression: on Android the platform channel returns read-only byte
+  // arrays; wiping the unwrapped DEK in place threw "Cannot modify an
+  // unmodifiable list" and every reveal failed with `internal error`.
+  test('vault returning read-only bytes (Android channel)', () async {
+    final r = await Rig.create(vault: SoftwareVault(readOnlyResults: true));
+    final (_, c) = await r.pairNewHost();
+    final (id, blob) = await create(c, 'GitHub', 'hunter2');
+    final rev = await c.request(Op.reveal, {'entry_id': id}, body: blob);
+    expect(utf8.decode(rev.body), 'hunter2');
+    await c.request(Op.reveal, {'entry_id': id, 'mode': 'phone'}, body: blob);
+    expect(r.ui.shown.last.$2, 'hunter2');
+    final (tid, tblob) = await create(c, 'AWS', _seed, type: 'totp');
+    final t = await c.request(Op.totp, {'entry_id': tid}, body: tblob);
+    expect(t.json['code'], matches(RegExp(r'^\d{8}$')));
+  });
+
   group('pairing', () {
     test('pairs, stores host, then plain IK sessions work', () async {
       final (hk, c) = await rig.pairNewHost('work-laptop');

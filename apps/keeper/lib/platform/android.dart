@@ -67,12 +67,16 @@ class AndroidKeystoreVault implements KeyVault {
     if (!await platform.bringToFront(prompt)) throw VaultDenied('not opened');
     activePrompt.value = prompt;
     try {
-      return await _call<Uint8List>(method, {
-        'alias': alias,
-        'data': data,
-        'aad': aad,
-        ..._promptArgs(prompt),
-      });
+      // The channel hands back a read-only view; return a buffer callers
+      // own, so they can wipe it.
+      return Uint8List.fromList(
+        await _call<Uint8List>(method, {
+          'alias': alias,
+          'data': data,
+          'aad': aad,
+          ..._promptArgs(prompt),
+        }),
+      );
     } finally {
       activePrompt.value = null;
     }
@@ -108,9 +112,11 @@ class AndroidKeeperPlatform implements KeeperPlatform {
 
   @override
   Future<Uint8List> unwrapDeviceSecret(Uint8List wrapped) async =>
-      (await _system.invokeMethod<Uint8List>('unwrapDevice', {
-        'data': wrapped,
-      }))!;
+      Uint8List.fromList(
+        (await _system.invokeMethod<Uint8List>('unwrapDevice', {
+          'data': wrapped,
+        }))!,
+      );
 
   @override
   Future<String> deviceName() async =>

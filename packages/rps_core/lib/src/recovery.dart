@@ -41,7 +41,7 @@ Future<Uint8List> recoverBlob(Uint8List blob, HpkeKeyPair key) async {
   try {
     return await openBlob(blob, dek);
   } finally {
-    dek.fillRange(0, dek.length, 0);
+    wipe(dek);
   }
 }
 

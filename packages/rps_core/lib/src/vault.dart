@@ -97,8 +97,16 @@ class SoftwareVault implements KeyVault {
   final prompts = <Prompt>[];
   final _gcm = AesGcm.with256bits();
 
-  SoftwareVault({Future<bool> Function(Prompt)? approve})
-    : approve = approve ?? ((_) async => true);
+  /// Return read-only byte arrays, as Flutter's platform channel does on
+  /// Android (callers must not write to what a vault returns).
+  final bool readOnlyResults;
+
+  SoftwareVault({
+    Future<bool> Function(Prompt)? approve,
+    this.readOnlyResults = false,
+  }) : approve = approve ?? ((_) async => true);
+
+  Uint8List _out(Uint8List b) => readOnlyResults ? b.asUnmodifiableView() : b;
 
   @override
   Future<void> createKey(String alias, AuthLevel auth) async {
@@ -136,11 +144,9 @@ class SoftwareVault implements KeyVault {
       nonce: _gcm.newNonce(),
       aad: aad,
     );
-    return Uint8List.fromList([
-      ...box.nonce,
-      ...box.cipherText,
-      ...box.mac.bytes,
-    ]);
+    return _out(
+      Uint8List.fromList([...box.nonce, ...box.cipherText, ...box.mac.bytes]),
+    );
   }
 
   @override
@@ -153,15 +159,17 @@ class SoftwareVault implements KeyVault {
     final key = await _auth(alias, prompt);
     if (sealed.length < 28) throw VaultUnwrapFailed();
     try {
-      return Uint8List.fromList(
-        await _gcm.decrypt(
-          SecretBox(
-            sealed.sublist(12, sealed.length - 16),
-            nonce: sealed.sublist(0, 12),
-            mac: Mac(sealed.sublist(sealed.length - 16)),
+      return _out(
+        Uint8List.fromList(
+          await _gcm.decrypt(
+            SecretBox(
+              sealed.sublist(12, sealed.length - 16),
+              nonce: sealed.sublist(0, 12),
+              mac: Mac(sealed.sublist(sealed.length - 16)),
+            ),
+            secretKey: key,
+            aad: aad,
           ),
-          secretKey: key,
-          aad: aad,
         ),
       );
     } on SecretBoxAuthenticationError {

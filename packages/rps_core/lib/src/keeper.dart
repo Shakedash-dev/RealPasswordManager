@@ -494,8 +494,8 @@ class Keeper {
       try {
         await ch.send(enc);
       } finally {
-        enc.fillRange(0, enc.length, 0);
-        resp.body.fillRange(0, resp.body.length, 0);
+        wipe(enc);
+        wipe(resp.body);
       }
     }
   }
@@ -587,18 +587,21 @@ class Keeper {
     if (!await vault.containsKey(rec.alias)) {
       throw RpsError(ErrorCode.internal, 'key missing on phone');
     }
-    final dek = await vault.open(
+    final raw = await vault.open(
       rec.alias,
       h.wrappedDek,
       BlobHeader.wrapAad(rec.id),
       p,
     );
+    // Own, writable copy: what the vault returns may be read-only.
+    final dek = Uint8List.fromList(raw);
+    wipe(raw);
     try {
       return await openBlob(blob, dek);
     } on BlobFormatException {
       throw RpsError(ErrorCode.mismatch, 'blob corrupt or tampered');
     } finally {
-      dek.fillRange(0, dek.length, 0);
+      wipe(dek);
     }
   }
 
@@ -692,10 +695,10 @@ class Keeper {
           await vault.deleteKey(rec.alias);
           rethrow;
         } finally {
-          dek.fillRange(0, 32, 0);
+          wipe(dek);
         }
       } finally {
-        if (input == 'phone') plaintext.fillRange(0, plaintext.length, 0);
+        if (input == 'phone') wipe(plaintext);
       }
     });
   }
@@ -731,7 +734,7 @@ class Keeper {
       try {
         await ui.showSecret(prompt, pt);
       } finally {
-        pt.fillRange(0, pt.length, 0);
+        wipe(pt);
       }
       return okResponse(id, {
         'shown_on_phone': true,
@@ -770,7 +773,7 @@ class Keeper {
       } on FormatException {
         throw RpsError(ErrorCode.internal, 'stored TOTP secret unreadable');
       } finally {
-        pt.fillRange(0, pt.length, 0);
+        wipe(pt);
       }
     });
   }
