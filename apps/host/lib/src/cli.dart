@@ -259,12 +259,7 @@ Future<int> _pair(RpmHost host, ArgResults c) async {
       'pairing changed: run `realpm pair` and scan the QR it shows with the phone',
     );
   }
-  late String name;
-  final p = await host.pair(
-    name: c['name'] as String?,
-    onMatchCode: (m) => waitingFor('Confirm "$name" on the phone', m),
-  );
-  name = (await host.store.hostIdentity()).$2;
+  final p = await host.pair(name: c['name'] as String?);
   stdout.writeln(terminalQr(p.qr));
   stdout.writeln(
     'On the phone: RPM Keeper > Pair computer, and scan this.\n'

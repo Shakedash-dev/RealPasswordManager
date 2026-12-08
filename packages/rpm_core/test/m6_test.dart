@@ -25,6 +25,7 @@ Future<Rig> _rig({
     limits: limits,
     onAudit: log?.add,
   );
+  r.ui.codeSource = () => r.keeper.debugLastCode;
   // Phrase set up at onboarding (set directly so it is not in the audit log
   // these tests check).
   r.phrase = RecoveryPhrase.generate();
@@ -236,88 +237,132 @@ void main() {
     });
   });
 
-  group('number matching', () {
+  group('typed code', () {
     test(
-      'host and phone derive the same code per request; codes vary',
+      'the phone makes a random code per request; the user types it',
       () async {
-        final r = await _rig();
-        final hostCodes = <String>[];
-        final hk = await NoiseKeyPair.generate();
-        final offer = r.keeper.startPairing(address: 'x:1');
-        final (c, _) = await RpmClient.pair(
-          r.connect(),
-          hostKey: hk,
-          keeperPub: r.keeperKey.pub,
-          psk: offer.psk,
-          hostName: 'lap',
-          onMatchCode: hostCodes.add,
+        final r = await _rig(
+          limits: const KeeperLimits(promptsPerHostPerMinute: 100),
         );
-        expect(r.ui.confirms.single.matchCode, hostCodes.single);
+        final (_, c) = await r.pairNewHost();
+        expect(r.ui.codePrompts, isEmpty, reason: 'pairing: the QR proves it');
+        final hostCodes = <String>[];
         final m = await c.createEntry(
           {'type': 'password', 'label': 'A'},
           body: b('pw'),
           onMatchCode: hostCodes.add,
         );
-        expect(r.vault.prompts.last.matchCode, hostCodes.last);
+        expect(hostCodes.single, matches(RegExp(r'^\d{4}$')));
+        expect(r.ui.codePrompts.single.$1.action, PromptAction.create);
         final seen = <String>{};
-        for (var i = 0; i < 8; i++) {
+        for (var i = 0; i < 10; i++) {
           await c.revealEntry(
             {'entry_id': m.json['entry_id']},
             body: m.body,
             onMatchCode: hostCodes.add,
           );
-          expect(r.vault.prompts.last.matchCode, hostCodes.last);
+          // The phone never displays it: the user has to read it off the
+          // computer.
           expect(
             r.vault.prompts.last.subtitle,
-            contains('code ${hostCodes.last}'),
+            isNot(contains(hostCodes.last)),
           );
           seen.add(hostCodes.last);
         }
-        expect(seen.length, greaterThan(1));
+        expect(seen.length, greaterThan(5));
       },
     );
 
     test(
-      'a second channel (injected request) gets a different binding',
+      'an injected request gets its own code; the one on screen fails',
       () async {
-        final r = await _rig(
-          limits: const KeeperLimits(promptsPerHostPerMinute: 100),
-        );
+        final r = await _rig();
         final (hk, c1) = await r.pairNewHost();
-        final c2 = await r.session(hk);
         final m = await c1.createEntry({
           'type': 'password',
           'label': 'A',
         }, body: b('pw'));
-        var differ = 0;
-        for (var i = 0; i < 10; i++) {
-          String? a, bb;
-          await c1.revealEntry(
+        // The user's own request: they see this code on their screen.
+        String? onScreen;
+        await c1.revealEntry(
+          {'entry_id': m.json['entry_id']},
+          body: m.body,
+          onMatchCode: (x) => onScreen = x,
+        );
+        final before = r.vault.prompts.length;
+        // Malware on the computer uses the same host key on its own channel.
+        final evil = await r.session(hk);
+        String? evilCode;
+        r.ui.codeAnswer = (_, _) => onScreen;
+        await expectLater(
+          evil.revealEntry(
             {'entry_id': m.json['entry_id']},
             body: m.body,
-            onMatchCode: (x) => a = x,
-          );
-          await c2.revealEntry(
-            {'entry_id': m.json['entry_id']},
-            body: m.body,
-            onMatchCode: (x) => bb = x,
-          );
-          if (a != bb) differ++;
-        }
-        expect(differ, greaterThan(5));
+            onMatchCode: (x) => evilCode = x,
+          ),
+          throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
+        );
+        expect(evilCode, isNot(onScreen));
+        expect(r.vault.prompts.length, before, reason: 'no biometric, no DEK');
+        expect(r.ui.codePrompts.map((p) => p.$2).toList().sublist(2), [
+          1,
+          2,
+          3,
+        ]);
       },
     );
 
-    test('host cannot set the code itself', () async {
+    test(
+      'wrong then right works; cancel denies; misses count to lockout',
+      () async {
+        final log = <AuditEvent>[];
+        final r = await _rig(
+          log: log,
+          limits: const KeeperLimits(
+            promptsPerHostPerMinute: 100,
+            denialsBeforeLockout: 2,
+          ),
+        );
+        final (hk, c) = await r.pairNewHost();
+        final m = await c.createEntry({
+          'type': 'password',
+          'label': 'A',
+        }, body: b('pw'));
+        final req = {'entry_id': m.json['entry_id']};
+        r.ui.codeAnswer = (_, a) => a == 1 ? '0000x' : r.keeper.debugLastCode;
+        expect(
+          utf8.decode((await c.revealEntry(req, body: m.body)).body),
+          'pw',
+        );
+
+        r.ui.codeAnswer = (_, _) => null;
+        await expectLater(
+          c.revealEntry(req, body: m.body),
+          throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
+        );
+        r.ui.codeAnswer = (_, _) => 'nope';
+        await expectLater(
+          c.revealEntry(req, body: m.body),
+          throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
+        );
+        expect(r.keeper.lockoutFor(hk.pub), isNotNull);
+        expect(
+          log.map((e) => '${e.action}:${e.outcome}'),
+          contains('code:wrong'),
+        );
+      },
+    );
+
+    test('a host-sent code field changes nothing', () async {
       final r = await _rig();
       final (_, c) = await r.pairNewHost();
       String? real;
       await c.createEntry(
-        {'type': 'password', 'label': 'A', '_match': 'xx'},
+        {'type': 'password', 'label': 'A', 'code': '1234', '_match': '12'},
         body: b('pw'),
         onMatchCode: (x) => real = x,
       );
-      expect(r.vault.prompts.last.matchCode, real);
+      expect(real, r.keeper.debugLastCode);
     });
   });
 }

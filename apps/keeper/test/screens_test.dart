@@ -24,6 +24,11 @@ import 'fakes.dart';
 import 'relay_host.dart';
 
 class _Ui implements KeeperUi {
+  /// The "user" reads the code off the computer.
+  KeeperController? c;
+  @override
+  Future<String?> enterCode(Prompt p, {required int attempt}) async =>
+      c?.keeper.debugLastCode;
   @override
   Future<bool> confirm(Prompt p) async => true;
   @override
@@ -75,7 +80,6 @@ void main() {
     type: SecretType.password,
     hostName: 'work-laptop',
     hostNote: 'git push to deploy repo',
-    matchCode: '47',
   );
 
   testWidgets('approval', (t) async {
@@ -83,6 +87,18 @@ void main() {
       t,
       'approval',
       const ApprovalScreen(prompt: reveal, timeout: Duration(seconds: 60)),
+    );
+  });
+
+  testWidgets('code entry', (t) async {
+    await shot(
+      t,
+      'code_entry',
+      const CodeEntryScreen(
+        prompt: reveal,
+        attempt: 1,
+        timeout: Duration(seconds: 60),
+      ),
     );
   });
 
@@ -105,7 +121,6 @@ void main() {
           label: 'Old router admin',
           type: SecretType.password,
           hostName: 'work-laptop',
-          matchCode: '08',
         ),
         timeout: Duration(seconds: 60),
       ),
@@ -139,6 +154,7 @@ void main() {
         ui: _Ui(),
         relayFactory: (_) => relay,
       );
+      (c.ui as _Ui).c = c;
       await c.init();
       await c.confirmPhrase(c.newPhrase());
       final (_, cl) = await pairController(c, relay, name: 'work-laptop');
@@ -235,6 +251,7 @@ void main() {
         ui: _Ui(),
         relayFactory: (_) => relay,
       );
+      (c.ui as _Ui).c = c;
       await c.init();
       if (phrase) await c.confirmPhrase(c.newPhrase());
     });
@@ -449,7 +466,6 @@ void main() {
           label: 'GitHub',
           type: SecretType.password,
           hostName: 'new-laptop',
-          matchCode: '31',
         ),
         timeout: Duration(seconds: 60),
       ),

@@ -26,6 +26,16 @@ class _Ui implements KeeperUi {
   @override
   Future<void> showSecret(Prompt p, Uint8List plaintext) async =>
       shown.add(utf8.decode(plaintext));
+
+  /// The simulated user reads the code off the computer's screen.
+  String? Function()? codeSource;
+  final typed = <String>[];
+  @override
+  Future<String?> enterCode(Prompt p, {required int attempt}) async {
+    final c = codeSource?.call();
+    if (c != null) typed.add(c);
+    return c;
+  }
 }
 
 late Directory tmp;
@@ -63,7 +73,7 @@ void main() {
   setUp(() async {
     approve = true;
     denyLabel = null;
-    ui = _Ui();
+    ui = _Ui()..codeSource = (() => keeper.debugLastCode);
     vault = SoftwareVault(approve: (_) async => approve);
     keeper = Keeper(
       name: 'Pixel',
@@ -93,7 +103,7 @@ void main() {
   /// relay. [restoreFrom]: the user typed that phrase at its first start.
   Future<void> newPhone({RecoveryPhrase? restoreFrom}) async {
     await listener.stop();
-    ui = _Ui();
+    ui = _Ui()..codeSource = (() => keeper.debugLastCode);
     vault = SoftwareVault(
       approve: (p) async => approve && p.label != denyLabel,
     );
@@ -248,9 +258,9 @@ void main() {
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(out(r), 'correct horse battery staple');
     final p = vault.prompts.last;
-    // Number matching: terminal shows the same code as the phone prompt.
-    expect(p.matchCode, matches(RegExp(r'^\d\d$')));
-    expect(r.stderr, contains('code ${p.matchCode}'));
+    // The terminal shows the code the phone made; the user typed it there.
+    expect(ui.typed.last, matches(RegExp(r'^\d{4}$')));
+    expect(r.stderr, contains('type ${ui.typed.last} on the phone'));
     expect(p.label, 'GitHub');
     expect(p.hostName, 'test-laptop');
     expect(p.hostNote, 'git push');
@@ -426,7 +436,7 @@ void main() {
       expect(k['relay'], relayServer.url);
       expect(k['h2k'], matches(RegExp(r'^rpm-[a-z2-7]{26}$')));
       expect(keeper.state.hosts.values.single.relayIn, k['h2k']);
-      expect(r.stderr, contains('Confirm "test-laptop" on the phone'));
+      expect(ui.typed, isEmpty, reason: "pairing asks for no code");
     },
   );
 

@@ -8,6 +8,12 @@ Uint8List b(String s) => Uint8List.fromList(utf8.encode(s));
 
 class TestUi implements KeeperUi {
   bool confirmAnswer = true;
+
+  /// Where the "user" reads the code from (the computer's screen). Set by
+  /// [Rig]. [codeAnswer] overrides it (null result = cancel).
+  String? Function()? codeSource;
+  String? Function(Prompt p, int attempt)? codeAnswer;
+  final codePrompts = <(Prompt, int)>[];
   final confirms = <Prompt>[];
   final shown = <(Prompt, String)>[];
 
@@ -20,6 +26,13 @@ class TestUi implements KeeperUi {
   @override
   Future<void> showSecret(Prompt p, Uint8List plaintext) async {
     shown.add((p, utf8.decode(plaintext)));
+  }
+
+  @override
+  Future<String?> enterCode(Prompt p, {required int attempt}) async {
+    codePrompts.add((p, attempt));
+    final a = codeAnswer;
+    return a != null ? a(p, attempt) : codeSource?.call();
   }
 }
 
@@ -79,6 +92,7 @@ class Rig {
       now: r.clock.call,
       onStateChanged: (_) async => r.persisted++,
     );
+    r.ui.codeSource = () => r.keeper.debugLastCode;
     r.phrase = RecoveryPhrase.generate();
     if (withPhrase && r.keeper.state.recoveryPub == null) {
       await r.keeper.setRecoveryKey((await r.phrase.keyPair()).pk);

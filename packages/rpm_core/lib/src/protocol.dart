@@ -1,8 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:cryptography/cryptography.dart';
-
 import 'blob.dart';
 
 /// Protocol v1: one application message = `u32 json_len | json utf8 | body`.
@@ -183,22 +181,4 @@ RpmMessage checkResponse(RpmMessage m) {
     throw RpmError('${e['code']}', '${e['message']}');
   }
   throw RpmError(ErrorCode.internal, 'malformed response');
-}
-
-/// Number matching without a wire change: both ends derive the same 2-digit
-/// code from the Noise handshake hash (channel binding) and the request id.
-/// The host prints it, the phone shows it. A request injected by other code
-/// on the host runs on a different channel or id, so its code differs from
-/// the one in the user's terminal.
-Future<String> requestMatchCode(
-  List<int> handshakeHash,
-  Object? requestId,
-) async {
-  final h = (await Sha256().hash([
-    ...utf8.encode('rpm-match-v1'),
-    ...handshakeHash,
-    ...utf8.encode('$requestId'),
-  ])).bytes;
-  final n = ((h[0] << 24) | (h[1] << 16) | (h[2] << 8) | h[3]) & 0x7fffffff;
-  return (n % 100).toString().padLeft(2, '0');
 }

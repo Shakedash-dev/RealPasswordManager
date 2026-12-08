@@ -31,16 +31,12 @@ class Prompt {
   final String hostName; // from pairing record, not from the request
   final String? hostNote; // untrusted free text from the host
 
-  /// 2-digit code derived from the Noise channel binding and request id,
-  /// computed independently by host and phone (see [requestMatchCode]).
-  final String? matchCode;
   const Prompt({
     required this.action,
     required this.label,
     required this.hostName,
     this.type,
     this.hostNote,
-    this.matchCode,
   });
 
   String get title => switch (action) {
@@ -56,7 +52,6 @@ class Prompt {
 
   String get subtitle {
     final b = StringBuffer('Requested by $hostName');
-    if (matchCode != null) b.write(' - code $matchCode');
     if (hostNote != null && hostNote!.isNotEmpty) {
       b.write(' - host says: "$hostNote"');
     }

@@ -108,7 +108,7 @@ void main() {
     await until(t, find.byKey(const Key('waiting-code')));
     final shown = t.widget<Text>(find.byKey(const Key('waiting-code'))).data;
     await until(t, find.byKey(const Key('revealed')));
-    expect(rig.prompts.last.matchCode, shown);
+    expect(rig.ui.typed.last, shown);
     expect(find.byKey(const Key('waiting')), findsNothing);
     expect(find.text('gh-Tr0ub4dor&3'), findsOneWidget);
 

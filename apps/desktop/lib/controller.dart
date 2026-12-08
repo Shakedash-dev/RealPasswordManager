@@ -110,8 +110,6 @@ class DesktopController extends ChangeNotifier {
       error = null;
       return await host.pair(
         name: computerName.trim().isEmpty ? null : computerName.trim(),
-        onMatchCode: (code) =>
-            _set(Pending('Confirm on the phone', code: code)),
       );
     } catch (e) {
       error = describe(e);

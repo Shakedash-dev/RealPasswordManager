@@ -13,7 +13,8 @@ String red(String s) => _color ? '\x1b[31m$s\x1b[39m' : s;
 
 /// One line while the phone waits on the user, with the match code the
 /// phone must show. Goes to stderr so stdout stays clean for secrets.
+/// The phone made [code] for this request; the user types it there.
 void waitingFor(String what, String code) {
-  stderr.writeln('$what  ${dim('code')} ${bold(code)}');
-  stderr.writeln(dim('  Deny on the phone if it shows a different code.'));
+  stderr.writeln('$what: type ${bold(code)} on the phone');
+  stderr.writeln(dim('  Did not start this? Cancel on the phone.'));
 }

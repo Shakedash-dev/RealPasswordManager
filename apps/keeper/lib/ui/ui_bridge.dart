@@ -41,6 +41,13 @@ class AppKeeperUi implements KeeperUi {
     return platform.authenticate(p);
   }
 
+  /// Code entry first; the fingerprint (Keystore op or [confirm]) follows.
+  @override
+  Future<String?> enterCode(Prompt p, {required int attempt}) => _push<String>(
+    p,
+    () => CodeEntryScreen(prompt: p, attempt: attempt, timeout: timeout),
+  );
+
   @override
   Future<void> showSecret(Prompt p, Uint8List plaintext) async {
     // Copy: the keeper zeroes its buffer after we return.

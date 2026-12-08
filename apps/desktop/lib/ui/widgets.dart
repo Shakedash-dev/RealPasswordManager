@@ -131,8 +131,8 @@ class WaitingForPhone extends StatelessWidget {
                     const SizedBox(width: 18),
                     Expanded(
                       child: Text(
-                        'The phone shows the same code. If it shows another '
-                        'one, deny there.',
+                        'Type this code on the phone to approve. Only this '
+                        'screen shows it.',
                         style: t.bodyMedium,
                       ),
                     ),

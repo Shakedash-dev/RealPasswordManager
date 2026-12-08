@@ -77,17 +77,23 @@ class RpmClient {
   }) {
     final f = _lock.then((_) async {
       final id = ++_id;
-      if (onMatchCode != null) {
-        onMatchCode(await requestMatchCode(channel.handshakeHash, id));
-      }
       await channel.send(
         RpmMessage({'op': op, 'id': id, ...args}, body).encode(),
       );
-      final resp = RpmMessage.decode(await channel.receive(timeout: timeout));
-      if (resp.json['id'] != id) {
-        throw ProtocolException('response id mismatch');
+      while (true) {
+        final resp = RpmMessage.decode(await channel.receive(timeout: timeout));
+        if (resp.json['id'] != id) {
+          throw ProtocolException('response id mismatch');
+        }
+        // Interim: the code the phone made for this request. The user
+        // types it on the phone; the answer follows.
+        final code = resp.json['code'];
+        if (!resp.json.containsKey('ok') && code is String) {
+          onMatchCode?.call(code);
+          continue;
+        }
+        return checkResponse(resp);
       }
-      return checkResponse(resp);
     });
     _lock = f.then((_) {}, onError: (_) {});
     return f;

@@ -17,7 +17,13 @@ import 'package:rpm_core/io.dart';
 import 'package:rpm_core/rpm_core.dart';
 import 'package:rpm_host/rpm_host.dart';
 
+late final Keeper _keeper;
+
 class _Ui implements KeeperUi {
+  /// The simulated user reads the code off the computer and types it.
+  @override
+  Future<String?> enterCode(Prompt p, {required int attempt}) async =>
+      _keeper.debugLastCode;
   @override
   Future<bool> confirm(Prompt p) async => true;
   @override
@@ -36,12 +42,12 @@ Future<void> main(List<String> args) async {
         int.tryParse(Platform.environment['DEMO_DELAY_MS'] ?? '') ?? 1500,
   );
   final relay = await FakeNtfyServer.start(maxBody: 1 << 20);
-  final keeper = Keeper(
+  final keeper = _keeper = Keeper(
     name: 'Pixel 8 (simulated)',
     staticKey: await NoiseKeyPair.generate(),
     vault: SoftwareVault(
       approve: (p) async {
-        stdout.writeln('[phone prompt] ${p.title} | code ${p.matchCode}');
+        stdout.writeln('[phone prompt] ${p.title}');
         await Future<void>.delayed(delay);
         return true;
       },

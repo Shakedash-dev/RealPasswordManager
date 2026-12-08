@@ -69,7 +69,6 @@ void main() {
       expect(resp.json['name'], 'Pixel');
       expect(r.ui.confirms.single.action, PromptAction.pair);
       expect(r.ui.confirms.single.label, 'typed-laptop');
-      expect(r.ui.confirms.single.matchCode, hasLength(2));
       expect(r.keeper.state.hosts, hasLength(1));
       expect(r.keeper.activeOffer, isNull, reason: 'single use');
       await c.close();

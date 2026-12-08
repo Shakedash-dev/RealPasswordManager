@@ -190,12 +190,9 @@ class RpmHost {
     );
   });
 
-  /// Starts pairing. [onMatchCode] fires when the phone shows the code.
-  Future<Pairing> pair({
-    String? name,
-    String? relayUrl,
-    MatchCode? onMatchCode,
-  }) async {
+  /// Starts pairing. The QR (or typed code) proves the user is here, so
+  /// pairing asks for no per-request code.
+  Future<Pairing> pair({String? name, String? relayUrl}) async {
     final (hostKey, savedName) = await store.hostIdentity(defaultName: name);
     var hostName = savedName;
     if (name != null && name != savedName) {
@@ -243,7 +240,6 @@ class RpmHost {
               helloExtra: {
                 'relay': {'h2k': h2k, 'k2h': k2h},
               },
-              onMatchCode: onMatchCode,
             );
             await client.close();
             final phoneName = '${resp.json['name'] ?? 'phone'}';

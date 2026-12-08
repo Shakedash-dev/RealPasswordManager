@@ -25,7 +25,18 @@ abstract interface class KeeperUi {
 
   /// Display a phone_only secret on screen. Must not return the plaintext.
   Future<void> showSecret(Prompt p, Uint8List plaintext);
+
+  /// Ask the user to type the code the computer is showing for [p]. Returns
+  /// what they typed, or null if they cancelled. [attempt] counts from 1;
+  /// above 1 the previous entry was wrong. Never shows the code itself.
+  Future<String?> enterCode(Prompt p, {required int attempt});
 }
+
+/// Digits in the per-request code the user types on the phone.
+const requestCodeDigits = 4;
+
+/// Wrong codes allowed per request before it is denied.
+const requestCodeAttempts = 3;
 
 /// QR payload for pairing. psk is single-use and expires.
 class PairingOffer {
@@ -306,15 +317,20 @@ class Keeper {
 
   /// Runs a prompting operation under the global prompt lock with host
   /// limits applied, and counts denials toward a lockout.
+  ///
+  /// With [code], the user must first type the random code that is sent to
+  /// the computer (see [_codeGate]).
   Future<T> _guarded<T>(
     TrustedHost host,
     EntryRecord? rec,
-    Future<T> Function() f,
-  ) => _exclusive(() async {
+    Future<T> Function() f, {
+    Prompt? code,
+  }) => _exclusive(() async {
     _hostGate(host);
     if (rec != null) _rateCheck(rec);
     final r = _hostRates[host.pubHex]!;
     try {
+      if (code != null) await _codeGate(code, host);
       final v = await f();
       r.denials = 0;
       return v;
@@ -326,6 +342,34 @@ class Keeper {
       rethrow;
     }
   });
+
+  String? _lastCode;
+
+  /// The last code issued. Tests only: lets a software phone "read" the
+  /// computer's screen.
+  String? get debugLastCode => _lastCode;
+
+  /// The phone makes a fresh random code, sends it to the computer inside
+  /// the encrypted channel, and the user types it on the phone. A request
+  /// injected by other software on the computer gets its own code, which is
+  /// not the one on the user's screen, so the user cannot approve it by
+  /// accident. Wrong or cancelled = denied (counts toward the lockout).
+  Future<void> _codeGate(Prompt p, TrustedHost host) async {
+    final digits = _random(requestCodeDigits);
+    final code = digits.map((d) => '${d % 10}').join();
+    // d % 10 over a byte is biased (256 = 25*10 + 6); reject and redraw.
+    if (digits.any((d) => d >= 250)) return _codeGate(p, host);
+    _lastCode = code;
+    final send = Zone.current[#rpmSendCode] as Future<void> Function(String)?;
+    await send?.call(code);
+    for (var attempt = 1; attempt <= requestCodeAttempts; attempt++) {
+      final typed = await ui.enterCode(p, attempt: attempt);
+      if (typed == null) throw VaultDenied('cancelled');
+      if (_eq(utf8.encode(typed.trim()), utf8.encode(code))) return;
+    }
+    _audit('code', 'wrong', host: host, label: p.label);
+    throw VaultDenied('wrong code');
+  }
 
   /// Serializes everything that may show UI, so a second host cannot stack a
   /// prompt behind (or in front of) one the user is looking at.
@@ -431,12 +475,7 @@ class Keeper {
     _offer = null;
     final ok = await _exclusive(
       () async => ui.confirm(
-        Prompt(
-          action: PromptAction.pair,
-          label: hostName,
-          hostName: hostName,
-          matchCode: await requestMatchCode(ch.handshakeHash, id),
-        ),
+        Prompt(action: PromptAction.pair, label: hostName, hostName: hostName),
       ),
     );
     if (!ok) {
@@ -489,7 +528,8 @@ class Keeper {
         resp = await handle(
           req,
           host,
-          matchCode: await requestMatchCode(ch.handshakeHash, id),
+          sendCode: (code) =>
+              ch.send(RpmMessage({'id': id, 'code': code}).encode()),
         );
       } on RpmError catch (e) {
         resp = errorResponse(id, e.code, e.message);
@@ -541,15 +581,18 @@ class Keeper {
 
   /// Handles one decoded request from an authenticated, trusted [host].
   /// Public for tests; normally reached via [serve].
+  ///
+  /// [sendCode] delivers the per-request code to the computer, inside the
+  /// encrypted channel, before the phone asks the user to type it.
   Future<RpmMessage> handle(
     RpmMessage req,
     TrustedHost host, {
-    String? matchCode,
-  }) async {
+    Future<void> Function(String code)? sendCode,
+  }) =>
+      runZoned(() => _handle(req, host), zoneValues: {#rpmSendCode: sendCode});
+
+  Future<RpmMessage> _handle(RpmMessage req, TrustedHost host) async {
     final j = req.json;
-    // Never trust a host-sent value for this internal field.
-    j.remove('_match');
-    if (matchCode != null) j['_match'] = matchCode;
     final id = j['id'];
     switch (j['op']) {
       case Op.ping:
@@ -703,7 +746,6 @@ class Keeper {
       type: type,
       hostName: host.name,
       hostNote: _note(j),
-      matchCode: j['_match'] as String?,
     );
 
     return _guarded(host, null, () async {
@@ -727,7 +769,7 @@ class Keeper {
         await vault.deleteKey(rec.alias);
         rethrow;
       }
-    });
+    }, code: prompt);
   }
 
   /// Host-side reveal: after approval, returns the entry's DEK; the host
@@ -757,12 +799,11 @@ class Keeper {
       type: rec.type,
       hostName: host.name,
       hostNote: _note(j),
-      matchCode: j['_match'] as String?,
     );
     return _guarded(host, rec, () async {
       final dek = await _unwrapDek(rec, h, prompt);
       return okResponse(id, {}, dek); // serve() wipes the body once sent
-    });
+    }, code: prompt);
   }
 
   /// Phone-side display: the phone decrypts the blob and shows it; nothing
@@ -781,7 +822,6 @@ class Keeper {
       type: rec.type,
       hostName: host.name,
       hostNote: _note(j),
-      matchCode: j['_match'] as String?,
     );
     return _guarded(host, rec, () async {
       final pt = await _decrypt(rec, h, blob, prompt);
@@ -794,7 +834,7 @@ class Keeper {
         'shown_on_phone': true,
         'release': releaseToWire(rec.policy.release),
       });
-    });
+    }, code: prompt);
   }
 
   /// Older entry, made before the recovery phrase existed: after approval,
@@ -821,7 +861,6 @@ class Keeper {
       type: rec.type,
       hostName: host.name,
       hostNote: _note(j),
-      matchCode: j['_match'] as String?,
     );
     return _guarded(host, null, () async {
       final dek = await _unwrapDek(rec, h, prompt);
@@ -890,7 +929,6 @@ class Keeper {
           : label.trim(),
       type: type,
       hostName: host.name,
-      matchCode: j['_match'] as String?,
     );
     try {
       return await _exclusive(() async {
@@ -949,7 +987,6 @@ class Keeper {
       type: rec.type,
       hostName: host.name,
       hostNote: _note(j),
-      matchCode: j['_match'] as String?,
     );
     return _guarded(host, rec, () async {
       final pt = await _decrypt(rec, h, blob, prompt);
@@ -964,7 +1001,7 @@ class Keeper {
       } finally {
         wipe(pt);
       }
-    });
+    }, code: prompt);
   }
 
   Future<RpmMessage> _delete(
@@ -979,7 +1016,6 @@ class Keeper {
       type: rec.type,
       hostName: host.name,
       hostNote: _note(j),
-      matchCode: j['_match'] as String?,
     );
     return _guarded(host, null, () async {
       if (!await ui.confirm(prompt)) throw VaultDenied();
@@ -988,7 +1024,7 @@ class Keeper {
       _lastPrompt.remove(rec.idHex);
       await _persist();
       return okResponse(id);
-    });
+    }, code: prompt);
   }
 }
 

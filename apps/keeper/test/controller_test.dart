@@ -11,6 +11,11 @@ import 'fakes.dart';
 import 'relay_host.dart';
 
 class _AutoUi implements KeeperUi {
+  /// The "user" reads the code off the computer (last one the phone made).
+  KeeperController? c;
+  @override
+  Future<String?> enterCode(Prompt p, {required int attempt}) async =>
+      c?.keeper.debugLastCode;
   @override
   Future<bool> confirm(Prompt p) async => true;
   @override
@@ -26,12 +31,15 @@ void main() {
   });
   tearDown(() => dir.delete(recursive: true));
 
-  KeeperController make(FakePlatform p, SoftwareVault v) => KeeperController(
-    platform: p,
-    vault: v,
-    ui: _AutoUi(),
-    relayFactory: (_) => relay,
-  );
+  KeeperController make(FakePlatform p, SoftwareVault v) {
+    final ui = _AutoUi();
+    return ui.c = KeeperController(
+      platform: p,
+      vault: v,
+      ui: ui,
+      relayFactory: (_) => relay,
+    );
+  }
 
   test(
     'init creates wrapped static key, persists state, survives restart',
@@ -249,10 +257,11 @@ void main() {
     () async {
       final urls = <String>[];
       final relays = <String, MemoryRelay>{};
-      KeeperController mk() => KeeperController(
+      final mkUi = _AutoUi();
+      KeeperController mk() => mkUi.c = KeeperController(
         platform: FakePlatform(dir.path),
         vault: SoftwareVault(),
-        ui: _AutoUi(),
+        ui: mkUi,
         relayFactory: (u) {
           urls.add(u);
           return relays.putIfAbsent(u, MemoryRelay.new);

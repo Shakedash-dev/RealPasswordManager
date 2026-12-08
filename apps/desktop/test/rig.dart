@@ -23,6 +23,16 @@ class RigUi implements KeeperUi {
   @override
   Future<void> showSecret(Prompt p, Uint8List plaintext) async =>
       shown.add(utf8.decode(plaintext));
+
+  /// The simulated user reads the code off the computer's screen.
+  String? Function()? codeSource;
+  final typed = <String>[];
+  @override
+  Future<String?> enterCode(Prompt p, {required int attempt}) async {
+    final c = codeSource?.call();
+    if (c != null) typed.add(c);
+    return c;
+  }
 }
 
 class Rig {
@@ -46,6 +56,7 @@ class Rig {
     final tmp = await Directory.systemTemp.createTemp('rpm_desktop');
     final relay = await FakeNtfyServer.start(maxBody: 1 << 20);
     final r = Rig._(tmp, relay);
+    r.ui.codeSource = () => r.keeper.debugLastCode;
     r.phrase = RecoveryPhrase.generate();
     await r.newPhone('Pixel');
     await r.keeper.setRecoveryKey((await r.phrase.keyPair()).pk);

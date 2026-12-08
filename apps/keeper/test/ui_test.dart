@@ -98,6 +98,38 @@ void main() {
     },
   );
 
+  testWidgets('enterCode: typed digits come back; cancel = null', (t) async {
+    final nav = GlobalKey<NavigatorState>();
+    final plat = FakePlatform('/tmp');
+    final ui = AppKeeperUi(nav, plat);
+    await t.pumpWidget(_app(nav));
+
+    var f = ui.enterCode(_p, attempt: 1);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Type the code shown on'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('code-input')), '12a3');
+    await t.pump();
+    final submit = find.byKey(const Key('code-submit'));
+    expect(
+      t.widget<FilledButton>(submit).onPressed,
+      isNull,
+      reason: '3 digits',
+    );
+    await t.enterText(find.byKey(const Key('code-input')), '1234');
+    await t.pump();
+    await t.tap(submit);
+    await t.pumpAndSettle();
+    expect(await f, '1234');
+    expect(plat.authPrompts, isEmpty, reason: 'fingerprint comes after');
+
+    f = ui.enterCode(_p, attempt: 2);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Wrong code. 2 tries left.'), findsOneWidget);
+    await t.tap(find.byKey(const Key('deny')));
+    await t.pumpAndSettle();
+    expect(await f, isNull);
+  });
+
   testWidgets('approval auto-denies on timeout', (t) async {
     final nav = GlobalKey<NavigatorState>();
     final ui = AppKeeperUi(

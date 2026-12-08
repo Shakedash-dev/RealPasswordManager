@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rpm_ui/rpm_ui.dart';
 import 'package:rpm_core/rpm_core.dart';
@@ -19,10 +20,13 @@ String verbFor(PromptAction a) => switch (a) {
 
 /// The request, laid out like a token's confirm display: who asks (host
 /// name from the pairing record), what it wants (the phone's own label on a
-/// tag), the match code, and the host's unverified note last.
+/// tag), and the host's unverified note last.
 class RequestView extends StatelessWidget {
   final Prompt prompt;
   final Widget? footer;
+
+  /// Shown under the label (the code entry).
+  final Widget? middle;
 
   /// Seconds left and the total, for the countdown ring.
   final (int, int)? countdown;
@@ -30,6 +34,7 @@ class RequestView extends StatelessWidget {
     super.key,
     required this.prompt,
     this.footer,
+    this.middle,
     this.countdown,
   });
 
@@ -103,10 +108,7 @@ class RequestView extends StatelessWidget {
                   label: p.action == PromptAction.pair ? p.hostName : p.label,
                   type: p.type,
                 ),
-                if (p.matchCode != null) ...[
-                  const SizedBox(height: 14),
-                  _CodeCard(code: p.matchCode!, host: p.hostName),
-                ],
+                ?middle,
                 if (p.hostNote != null && p.hostNote!.isNotEmpty) ...[
                   const SizedBox(height: 14),
                   UntrustedNote(p.hostNote!),
@@ -139,52 +141,6 @@ class RequestView extends StatelessWidget {
             ),
           ),
           ?footer,
-        ],
-      ),
-    );
-  }
-}
-
-/// The match code the computer shows too.
-class _CodeCard extends StatelessWidget {
-  final String code;
-  final String host;
-  const _CodeCard({required this.code, required this.host});
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 14, 18, 14),
-      decoration: BoxDecoration(
-        color: cs.primaryContainer,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        children: [
-          Text(
-            code,
-            key: const Key('match-code'),
-            style: Rpm.code(48, color: cs.onPrimaryContainer),
-          ),
-          const SizedBox(width: 18),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Same code on $host?',
-                  style: t.titleSmall?.copyWith(color: cs.onPrimaryContainer),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'If it shows another one, deny.',
-                  style: t.bodySmall?.copyWith(color: cs.onPrimaryContainer),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );
@@ -325,6 +281,138 @@ class _ApprovalScreenState extends State<ApprovalScreen> {
                           : Icons.fingerprint_rounded,
                     ),
                     label: Text(destructive ? 'Delete' : 'Approve'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The user types the code the computer shows for this request. The phone
+/// made it and sent it only to the computer, so a request the user did not
+/// start has a code they cannot know. Returns the typed code, or null.
+class CodeEntryScreen extends StatefulWidget {
+  final Prompt prompt;
+  final int attempt;
+  final Duration timeout;
+  const CodeEntryScreen({
+    super.key,
+    required this.prompt,
+    required this.attempt,
+    required this.timeout,
+  });
+
+  @override
+  State<CodeEntryScreen> createState() => _CodeEntryScreenState();
+}
+
+class _CodeEntryScreenState extends State<CodeEntryScreen> {
+  final _c = TextEditingController();
+  Timer? _t;
+  late int _left = widget.timeout.inSeconds;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return;
+      setState(() => _left--);
+      if (_left <= 0) _close(null);
+    });
+  }
+
+  void _close(String? result) {
+    _t?.cancel();
+    popSelf(context, result);
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.prompt;
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final wrong = widget.attempt > 1;
+    final ready = _c.text.length == requestCodeDigits;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close(null);
+      },
+      child: Scaffold(
+        body: RequestView(
+          prompt: p,
+          countdown: (_left, widget.timeout.inSeconds),
+          middle: Padding(
+            padding: const EdgeInsets.only(top: 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Type the code shown on ${p.hostName}',
+                  style: t.titleSmall,
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const Key('code-input'),
+                  controller: _c,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.center,
+                  maxLength: requestCodeDigits,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  style: Rpm.code(40),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: '0' * requestCodeDigits,
+                    hintStyle: Rpm.code(40, color: cs.outlineVariant),
+                    errorText: wrong
+                        ? 'Wrong code. ${requestCodeAttempts - widget.attempt + 1} '
+                              'tries left.'
+                        : null,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (v) {
+                    if (v.length == requestCodeDigits) _close(v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'No code on ${p.hostName}? You did not start this: cancel.',
+                  style: t.bodySmall?.copyWith(color: cs.secondary),
+                ),
+              ],
+            ),
+          ),
+          footer: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    key: const Key('deny'),
+                    onPressed: () => _close(null),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: FilledButton.icon(
+                    key: const Key('code-submit'),
+                    onPressed: ready ? () => _close(_c.text) : null,
+                    icon: const Icon(Icons.arrow_forward_rounded),
+                    label: const Text('Continue'),
                   ),
                 ),
               ],
