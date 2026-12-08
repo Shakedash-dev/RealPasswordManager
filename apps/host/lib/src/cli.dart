@@ -108,7 +108,7 @@ Usage: rps [--relay URL] <command> [options]
   rm <label>           Delete on the phone (confirm there) and locally
   keeper               Show the paired phone and relay
 
-Backup and recovery (any 2 of: phone, recovery phrase / this computer, backup):
+Backup and recovery (needs the phone OR its recovery phrase, AND this computer OR a backup):
   backup <file>        Write all entries (encrypted) to a file; keep it somewhere safe
   restore-backup <file>  New computer: load a backup, then `rps pair`
   restore              New phone restored from its recovery phrase: move every
