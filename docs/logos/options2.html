@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>RPS logo options</title>
+<style>
+@font-face{font-family:RHD;src:url(../../apps/keeper/assets/fonts/RedHatDisplay.ttf)}
+@font-face{font-family:RHT;src:url(../../apps/keeper/assets/fonts/RedHatText.ttf)}
+@font-face{font-family:RHM;src:url(../../apps/keeper/assets/fonts/RedHatMono.ttf)}
+:root{--c:#2D4BF0;--d:#1B2FB0;--t:#E7EBFF;--i:#0E1116}
+body{margin:0;padding:32px;background:#F3F4F7;font-family:RHT,sans-serif;color:var(--i);width:1376px}
+h1{font-family:RHD;font-weight:800;font-size:34px;margin:0 0 4px}
+p.s{margin:0 0 24px;color:#6B7280}
+.g{display:grid;grid-template-columns:repeat(5,1fr);gap:16px}
+.card{background:#fff;border-radius:20px;padding:18px 16px 16px;display:flex;flex-direction:column;align-items:center}
+.n{align-self:flex-start;font-family:RHM;font-weight:700;font-size:15px;color:var(--c)}
+.big{width:150px;height:150px;margin:6px 0 10px}
+.row{display:flex;gap:12px;align-items:center;margin:4px 0 10px}
+.icon{width:56px;height:56px;border-radius:14px;overflow:hidden}
+.icon.dark{background:var(--i)}
+.small{width:24px;height:24px}
+.name{font-family:RHD;font-weight:700;font-size:17px;margin-top:2px}
+.d{font-size:13px;color:#6B7280;text-align:center;line-height:1.35;min-height:54px}
+</style></head><body>
+<h1>RPS logo options, round 2: fingerprint + key</h1>
+<p class="s">Each: the mark large, as an app icon (light and dark), and at 24 px. Colours are the app's current cobalt and ink.</p>
+<div class="g" id="g"></div>
+<script>
+const C='#2D4BF0',D='#1B2FB0',T='#E7EBFF',I='#0E1116',W='#FFFFFF';
+// Fingerprint loop: legs down from an arch. l/r = leg lengths.
+const loop=(cx,cy,r,l,rr,col,w)=>`<path d="M${cx-r} ${cy+l}V${cy}A${r} ${r} 0 0 1 ${cx+r} ${cy}V${cy+rr}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`;
+// Ridges: nested loops with uneven legs so it reads as a print, not a target.
+const print=(cx,cy,rs,col,w,legs)=>rs.map((r,i)=>loop(cx,cy,r,(legs||[])[i]?.[0]??r*.9,(legs||[])[i]?.[1]??r*.5,col,w)).join('');
+// Arc ridges (for round bows): arcs between angles, degrees, 0 = right, clockwise.
+const arc=(cx,cy,r,a0,a1,col,w)=>{const p=a=>[cx+r*Math.cos(a*Math.PI/180),cy+r*Math.sin(a*Math.PI/180)];const[x0,y0]=p(a0),[x1,y1]=p(a1);const big=((a1-a0+360)%360)>180?1:0;return `<path d="M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${big} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`};
+let uid=0;
+// Loop-style print clipped to a circle (for round key bows).
+const roundPrint=(cx,cy,col,w,R)=>{const id='rp'+(uid++);const st=R/4.2;
+  return `<clipPath id="${id}"><circle cx="${cx}" cy="${cy}" r="${R}"/></clipPath><g clip-path="url(#${id})">`+
+  print(cx,cy-R*.12,[1,2,3,4,5].map(k=>k*st*.82),col,w,[[st*.6,0],[st*2,st*1.6],[R*2,R*2],[R*2,R*2],[R*2,R*2]])+'</g>'};
+const L=[
+{n:'Print Bow',d:'A classic key whose round bow is a fingerprint. The direct combination.',
+ m:(f,b)=>`<circle cx="32" cy="50" r="24" fill="none" stroke="${f}" stroke-width="6"/>${roundPrint(32,50,C,3.6,19)}
+ <path d="M56 50H90M78 50v12M88 50v8M68 50v7" stroke="${f}" stroke-width="7" stroke-linecap="square"/>`},
+{n:'Split Print',d:'Split Key, evolved: the ink bow is a fingerprint, the cobalt bit sits apart.',
+ m:(f,b)=>`<circle cx="30" cy="50" r="22" fill="none" stroke="${f}" stroke-width="5"/>${roundPrint(30,50,f,3.4,16)}<path d="M52 50H60" stroke="${f}" stroke-width="7" stroke-linecap="round"/>
+ <path d="M68 50H90M80 50v12M90 50v8" stroke="${C}" stroke-width="8" stroke-linecap="square"/>`},
+{n:'Ridge Key',d:'A vertical fingerprint whose centre ridge runs down and becomes the key blade.',
+ m:(f,b)=>`${print(50,34,[6,13,20,27],f,5,[[4,0],[12,10],[20,22],[28,18]])}
+ <path d="M50 34V92" stroke="${C}" stroke-width="7" stroke-linecap="round"/>
+ <path d="M50 70h12M50 82h8" stroke="${C}" stroke-width="7" stroke-linecap="square"/>`},
+{n:'Print Keyhole',d:'A keyhole filled with a fingerprint whorl, cut from a solid tile.',
+ m:(f,b)=>`<rect x="12" y="8" width="76" height="84" rx="20" fill="${C}"/>
+ <clipPath id="kh${f.slice(1)}"><path d="M50 16a20 20 0 0 1 11 36.7L68 84H32l7-31.3A20 20 0 0 1 50 16z"/></clipPath>
+ <path d="M50 16a20 20 0 0 1 11 36.7L68 84H32l7-31.3A20 20 0 0 1 50 16z" fill="${W}"/>
+ <g clip-path="url(#kh${f.slice(1)})">${print(50,34,[2.5,6.5,10.5,14.5,18.5,22.5],C,2.8,[[2,0],[6,9],[60,60],[60,60],[60,60],[60,60]])}</g>`},
+{n:'Solid Key, Print Cut',d:'A heavy solid key; the fingerprint is cut out of its bow as negative space.',
+ m:(f,b)=>`<circle cx="32" cy="50" r="26" fill="${f}"/><path d="M50 43H92v14H84v10h-9V57h-6v8h-9V57H50z" fill="${f}"/>
+ ${roundPrint(32,50,b,3.4,20)}`},
+{n:'Thumb Key',d:'A key held like a thumbprint: oval print on top, short blade below. Reads at any size.',
+ m:(f,b)=>`<rect x="24" y="8" width="52" height="58" rx="26" fill="${C}"/>
+ ${print(50,34,[5,11,17],W,4.2,[[3,1],[10,14],[22,18]])}
+ <path d="M44 64h12v28H44z" fill="${f}"/><path d="M56 76h8v6h-8zM56 86h5v6h-5z" fill="${f}"/>`},
+{n:'Half and Half',d:'One disc: left half a fingerprint, right half a key profile with cut teeth.',
+ m:(f,b)=>`<clipPath id="hl${f.slice(1)}"><rect x="0" y="0" width="49" height="100"/></clipPath>
+ <g clip-path="url(#hl${f.slice(1)})">${[6,13,20,27,34].map((r,i)=>arc(50,50,r,80+i*7,280-i*5,f,4.6)).join('')}</g>
+ <path d="M50 12a38 38 0 0 1 32 17.5H72v10h12.8a38 38 0 0 1 .9 8H76v10h9a38 38 0 0 1-3 10.5H70v10h6A38 38 0 0 1 50 88z" fill="${C}"/>`},
+{n:'Key of Ridges',d:'A solid key; a sideways fingerprint fills it, its ridges running out along the blade.',
+ m:(f,b)=>{const id='ks'+(uid++);const shape='M28 26a24 24 0 1 1 0 48 24 24 0 0 1 0-48zM48 39h44v22h-6v10h-8V61h-6v8h-8V61H48z';
+ return `<clipPath id="${id}"><path d="${shape}"/></clipPath><path d="${shape}" fill="${C}"/>
+ <g clip-path="url(#${id})"><g transform="rotate(-90 26 50)">${print(26,50,[2.5,6.5,10.5,14.5,18.5,22.5,26.5],W,2.6,[[90,90],[90,90],[90,90],[90,90],[90,90],[90,90],[90,90]])}</g></g>`}},
+{n:'One Line',d:'A single unbroken line drawn as a fingerprint that runs out into a key.',
+ m:(f,b)=>`<path d="M38 50V44A4 4 0 0 0 30 44V50A3 3 0 0 0 24 50V44A10 10 0 0 1 44 44V56A3 3 0 0 0 50 56V44A16 16 0 0 0 18 44V62A3 3 0 0 0 12 62V44A22 22 0 0 1 56 44V62Q56 70 64 70H76" fill="none" stroke="${f}" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+ <path d="M76 70H92V80M83 70V77" fill="none" stroke="${C}" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>`},
+{n:'Print Tile',d:'An app-icon tile with a fingerprint; a key profile is notched into its bottom edge.',
+ m:(f,b)=>`<path d="M30 8h40a22 22 0 0 1 22 22v62H64v-8h-6v8h-8v-12h-6v12H30A22 22 0 0 1 8 70V30A22 22 0 0 1 30 8z" fill="${C}"/>
+ ${print(50,44,[5,11,17,23],W,4.4,[[3,1],[12,16],[22,26],[30,22]])}`},
+];
+const g=document.getElementById('g');
+L.forEach((l,i)=>{
+ const svg=(f,b,extra='')=>`<svg viewBox="0 0 100 100" ${extra}>${l.m(f,b)}</svg>`;
+ g.insertAdjacentHTML('beforeend',`<div class="card"><div class="n">${String(i+1).padStart(2,'0')}</div>
+ ${svg(I,W,'class="big"')}
+ <div class="row"><div class="icon" style="background:${T}">${svg(I,T,'width="56" height="56" style="padding:8px;box-sizing:border-box"')}</div>
+ <div class="icon dark">${svg(W,I,'width="56" height="56" style="padding:8px;box-sizing:border-box"')}</div>
+ ${svg(I,'#fff','class="small"')}</div>
+ <div class="name">${l.n}</div><div class="d">${l.d}</div></div>`);
+});
+</script></body></html>
