@@ -53,7 +53,13 @@ extension HostCrypto on RpmClient {
         plaintext: body,
         recoveryWrap: rp == null
             ? null
-            : await recoveryWrapDek(rp, entryId, dek),
+            : await recoveryWrapDek(
+                rp,
+                entryId,
+                typeFromWire(r.json['type']),
+                releaseFromWire(r.json['release']),
+                dek,
+              ),
       );
       return RpmMessage({
         for (final e in r.json.entries)

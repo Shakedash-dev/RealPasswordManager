@@ -121,7 +121,7 @@ void main() {
         final dek = await hpkeOpen(
           key,
           recoveryInfo,
-          BlobHeader.wrapAad(hexDecode(id)),
+          recoveryAad(hexDecode(id), type, Policy.defaultFor(type).release),
           w.body,
         );
         expect(utf8.decode(await openBlob(blob, dek)), secret);
@@ -243,6 +243,35 @@ void main() {
         expect(utf8.decode(await openBlob(gblob, u.body)), 'hunter2');
       },
     );
+
+    test('a computer cannot change type or release at restore time', () async {
+      final typed = await RecoveryPhrase.parse(
+        (await oldPhone.phrase.words()).join(' '),
+      );
+      await newPhone.keeper.beginRestore(await typed.keyPair());
+      final (aid, ablob, _, _, _) = made[1]; // TOTP
+      final (wid, wblob, _, _, _) = made[2]; // seed phrase, phone only
+      final lies = [
+        (aid, ablob, 'AWS', 'note', null), // TOTP seed as a note
+        (aid, ablob, 'AWS', 'password', null),
+        (wid, wblob, 'Wallet', 'note', null),
+      ];
+      for (final e in lies) {
+        await expectLater(
+          restoreOne(e),
+          throwsA(
+            isA<RpmError>().having((x) => x.code, 'c', ErrorCode.mismatch),
+          ),
+          reason: '${e.$3} as ${e.$4} ${e.$5}',
+        );
+      }
+      expect(newPhone.keeper.state.entries, isEmpty);
+      expect(newPhone.vault.prompts, isEmpty, reason: 'refused before');
+      // The truth still works.
+      await restoreOne(made[1]);
+      await restoreOne(made[2]);
+      expect(newPhone.keeper.state.entries, hasLength(2));
+    });
 
     test(
       'wrong phrase, duplicates and an expired session are refused',

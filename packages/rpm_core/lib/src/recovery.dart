@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart';
 
 import 'blob.dart';
 import 'hpke.dart';
+import 'protocol.dart';
 import 'totp.dart' show base32Decode;
 
 /// Optional recovery (ARCHITECTURE.md section 8). The phone holds only the
@@ -15,11 +16,27 @@ import 'totp.dart' show base32Decode;
 /// HPKE info string for recovery wraps.
 final recoveryInfo = utf8.encode('RPM1 recovery');
 
+/// AAD of a recovery wrap: the entry id AND its type and release policy, so
+/// a computer cannot restore a TOTP seed as a note, or a phone-only entry as
+/// a normal one, and then pull its key: the wrap would not open.
+Uint8List recoveryAad(Uint8List entryId, SecretType type, Release release) =>
+    Uint8List.fromList([
+      ...BlobHeader.wrapAad(entryId),
+      ...utf8.encode('|${typeToWire(type)}|${releaseToWire(release)}'),
+    ]);
+
 Future<Uint8List> recoveryWrapDek(
   Uint8List recoveryPub,
   Uint8List entryId,
+  SecretType type,
+  Release release,
   Uint8List dek,
-) => hpkeSeal(recoveryPub, recoveryInfo, BlobHeader.wrapAad(entryId), dek);
+) => hpkeSeal(
+  recoveryPub,
+  recoveryInfo,
+  recoveryAad(entryId, type, release),
+  dek,
+);
 
 class RecoveryException implements Exception {
   final String message;
@@ -29,19 +46,27 @@ class RecoveryException implements Exception {
 }
 
 /// Decrypts a blob with the recovery private key, no phone involved.
+/// The blob does not carry the release policy, so both are tried: offline
+/// recovery already holds the key, the binding only matters on restore.
 Future<Uint8List> recoverBlob(Uint8List blob, HpkeKeyPair key) async {
   final (h, _) = parseBlobHeader(blob);
   final wrap = h.recoveryWrap;
   if (wrap == null) throw RecoveryException('blob has no recovery wrap');
-  final Uint8List dek;
-  try {
-    dek = await hpkeOpen(
-      key,
-      recoveryInfo,
-      BlobHeader.wrapAad(h.entryId),
-      wrap,
-    );
-  } on HpkeException {
+  Uint8List? dek;
+  for (final release in Release.values) {
+    try {
+      dek = await hpkeOpen(
+        key,
+        recoveryInfo,
+        recoveryAad(h.entryId, h.type, release),
+        wrap,
+      );
+      break;
+    } on HpkeException {
+      continue;
+    }
+  }
+  if (dek == null) {
     throw RecoveryException('wrong recovery key or tampered blob');
   }
   try {

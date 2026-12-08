@@ -826,7 +826,11 @@ class Keeper {
     return _guarded(host, null, () async {
       final dek = await _unwrapDek(rec, h, prompt);
       try {
-        return okResponse(id, {}, await recoveryWrapDek(rp, rec.id, dek));
+        return okResponse(
+          id,
+          {},
+          await recoveryWrapDek(rp, rec.id, rec.type, rec.policy.release, dek),
+        );
       } finally {
         wipe(dek);
       }
@@ -869,7 +873,7 @@ class Keeper {
       dek = await hpkeOpen(
         _restoreKey!,
         recoveryInfo,
-        BlobHeader.wrapAad(entryId),
+        recoveryAad(entryId, type, policy.release),
         recoveryWrap,
       );
     } on HpkeException {
