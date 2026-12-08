@@ -161,8 +161,9 @@ Future<int> runRpm(
               ? 'Recovery phrase: not set up yet (finish setup on the phone)'
               : 'Recovery phrase: set up (fingerprint ${st.recovery})',
         );
-        if (st.restoring)
+        if (st.restoring) {
           stdout.writeln('Phone is waiting for `realpm restore`.');
+        }
         return Exit.ok;
       case 'ls':
         return _ls(store, cmd);
