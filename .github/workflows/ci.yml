@@ -100,7 +100,7 @@ jobs:
         with:
           name: rpm-linux
           path: rpm
-      - run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0 libegl1 libgl1
       - name: desktop app starts
         run: |
           chmod +x rpm/rpm-desktop/bundle/rpm-desktop rpm/realpm
