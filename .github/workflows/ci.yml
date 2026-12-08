@@ -90,3 +90,26 @@ jobs:
         with:
           name: rpm-${{ matrix.target }}
           path: out/
+  linux-compat:
+    # The Linux build must start on an older distro than the build machine
+    # (GLib 2.72 / glibc 2.35 here), not only where it was compiled.
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rpm-linux
+          path: rpm
+      - run: sudo apt-get update && sudo apt-get install -y xvfb libgtk-3-0
+      - name: desktop app starts
+        run: |
+          chmod +x rpm/rpm-desktop/bundle/rpm-desktop rpm/realpm
+          export RPM_HOME=$(mktemp -d)
+          set +e
+          timeout 10 xvfb-run -a rpm/rpm-desktop/bundle/rpm-desktop > app.log 2>&1
+          code=$?
+          cat app.log
+          if grep -q "symbol lookup error\|error while loading shared libraries" app.log; then exit 1; fi
+          [ $code -eq 124 ] || { echo "exited early with $code"; exit 1; }
+      - name: CLI starts
+        run: rpm/realpm --help

@@ -13,6 +13,15 @@ set(APPLICATION_ID "dev.rpm.rpm_desktop")
 # versions of CMake.
 cmake_policy(SET CMP0063 NEW)
 
+# Run on distros with an older GLib than the build machine: without this,
+# GLib >= 2.80 headers make G_DEFINE_TYPE call g_once_init_enter_pointer,
+# which older systems (e.g. Ubuntu 22.04, Debian 12) do not have.
+# Applies to the runner and every plugin built below.
+add_compile_definitions(
+  GLIB_VERSION_MIN_REQUIRED=GLIB_VERSION_2_64
+  GLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_2_64
+)
+
 # Load bundled libraries from the lib/ directory relative to the binary.
 set(CMAKE_INSTALL_RPATH "$ORIGIN/lib")
 
