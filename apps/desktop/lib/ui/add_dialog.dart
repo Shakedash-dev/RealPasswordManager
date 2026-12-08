@@ -150,101 +150,114 @@ class _AddDialogState extends State<AddDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(32, 28, 32, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('New secret', style: t.headlineSmall),
-              const SizedBox(height: 6),
-              Text(
-                'Encrypted on this computer. Its key is locked on '
-                '${c.phone?.name ?? 'your phone'}, which asks you to approve.',
-                style: t.bodySmall,
-              ),
-              const SizedBox(height: 22),
-              SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<SecretType>(
-                  key: const Key('type'),
-                  showSelectedIcon: false,
-                  segments: [
-                    for (final ty in addTypes)
-                      ButtonSegment(
-                        value: ty,
-                        label: Text(
-                          ty == SecretType.totp ? '2FA code' : typeName(ty),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(32, 28, 32, 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('New secret', style: t.headlineSmall),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Encrypted on this computer. Its key is locked on '
+                      '${c.phone?.name ?? 'your phone'}, which asks you to approve.',
+                      style: t.bodySmall,
+                    ),
+                    const SizedBox(height: 22),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<SecretType>(
+                        key: const Key('type'),
+                        showSelectedIcon: false,
+                        segments: [
+                          for (final ty in addTypes)
+                            ButtonSegment(
+                              value: ty,
+                              label: Text(
+                                ty == SecretType.totp
+                                    ? '2FA code'
+                                    : typeName(ty),
+                              ),
+                            ),
+                        ],
+                        selected: {_type},
+                        onSelectionChanged: (s) => setState(() {
+                          _type = s.single;
+                          _phoneOnly = _type == SecretType.seedPhrase;
+                          _error = null;
+                        }),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    TextField(
+                      key: const Key('add-label'),
+                      controller: _label,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Name',
+                        hintText: 'GitHub',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    ..._secretField(t, cs),
+                    if (_type == SecretType.password) ...[
+                      const SizedBox(height: 14),
+                      TextField(
+                        key: const Key('add-url'),
+                        controller: _url,
+                        decoration: const InputDecoration(
+                          labelText: 'Website (optional)',
+                          hintText: 'github.com',
+                          border: OutlineInputBorder(),
                         ),
                       ),
+                    ],
+                    const SizedBox(height: 14),
+                    TextField(
+                      key: const Key('add-tags'),
+                      controller: _tags,
+                      decoration: const InputDecoration(
+                        labelText: 'Tags (optional)',
+                        hintText: 'work, banking',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    if (_type != SecretType.totp &&
+                        _type != SecretType.file) ...[
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        key: const Key('add-phone-only'),
+                        contentPadding: EdgeInsets.zero,
+                        value: _phoneOnly,
+                        onChanged: (v) => setState(() => _phoneOnly = v),
+                        title: const Text('Phone only'),
+                        subtitle: const Text(
+                          'Never shown on a computer, only on the phone. For the '
+                          'most valuable secrets.',
+                        ),
+                      ),
+                    ],
+                    if (_error != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        _error!,
+                        key: const Key('add-error'),
+                        style: t.bodyMedium?.copyWith(color: cs.error),
+                      ),
+                    ],
                   ],
-                  selected: {_type},
-                  onSelectionChanged: (s) => setState(() {
-                    _type = s.single;
-                    _phoneOnly = _type == SecretType.seedPhrase;
-                    _error = null;
-                  }),
                 ),
               ),
-              const SizedBox(height: 20),
-              TextField(
-                key: const Key('add-label'),
-                controller: _label,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Name',
-                  hintText: 'GitHub',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 14),
-              ..._secretField(t, cs),
-              if (_type == SecretType.password) ...[
-                const SizedBox(height: 14),
-                TextField(
-                  key: const Key('add-url'),
-                  controller: _url,
-                  decoration: const InputDecoration(
-                    labelText: 'Website (optional)',
-                    hintText: 'github.com',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 14),
-              TextField(
-                key: const Key('add-tags'),
-                controller: _tags,
-                decoration: const InputDecoration(
-                  labelText: 'Tags (optional)',
-                  hintText: 'work, banking',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              if (_type != SecretType.totp && _type != SecretType.file) ...[
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  key: const Key('add-phone-only'),
-                  contentPadding: EdgeInsets.zero,
-                  value: _phoneOnly,
-                  onChanged: (v) => setState(() => _phoneOnly = v),
-                  title: const Text('Phone only'),
-                  subtitle: const Text(
-                    'Never shown on a computer, only on the phone. For the '
-                    'most valuable secrets.',
-                  ),
-                ),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _error!,
-                  key: const Key('add-error'),
-                  style: t.bodyMedium?.copyWith(color: cs.error),
-                ),
-              ],
-              const SizedBox(height: 22),
-              Row(
+            ),
+            // Always visible, however tall the form gets.
+            Padding(
+              padding: const EdgeInsets.fromLTRB(32, 14, 32, 24),
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TextButton(
@@ -259,8 +272,8 @@ class _AddDialogState extends State<AddDialog> {
                   ),
                 ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

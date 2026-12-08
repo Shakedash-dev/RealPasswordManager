@@ -2,7 +2,6 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rps_core/rps_core.dart';
 import 'package:rps_host/rps_host.dart';
-import 'package:rps_ui/rps_ui.dart';
 
 import '../controller.dart';
 import 'widgets.dart';
@@ -194,7 +193,10 @@ class _Section extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, color: warn ? Rps.red : cs.primary),
+            Icon(
+              icon,
+              color: warn ? Theme.of(context).colorScheme.error : cs.primary,
+            ),
             const SizedBox(width: 16),
             Expanded(
               child: Column(
@@ -204,7 +206,9 @@ class _Section extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     body,
-                    style: t.bodyMedium?.copyWith(color: warn ? Rps.red : null),
+                    style: t.bodyMedium?.copyWith(
+                      color: warn ? Theme.of(context).colorScheme.error : null,
+                    ),
                   ),
                   if (note != null) ...[
                     const SizedBox(height: 6),

@@ -232,7 +232,7 @@ void toast(BuildContext context, String text, {bool error = false}) {
       content: Text(text),
       behavior: SnackBarBehavior.floating,
       width: 520,
-      backgroundColor: error ? Rps.red : null,
+      backgroundColor: error ? Theme.of(context).colorScheme.error : null,
     ),
   );
 }

@@ -165,7 +165,7 @@ class _EntryViewState extends State<EntryView> {
           FilledButton(
             key: const Key('confirm-delete'),
             style: FilledButton.styleFrom(
-              backgroundColor: Rps.red,
+              backgroundColor: Theme.of(context).colorScheme.error,
               minimumSize: const Size(64, 44),
             ),
             onPressed: () => Navigator.pop(d, true),
@@ -224,10 +224,10 @@ class _EntryViewState extends State<EntryView> {
                           color: Rps.green,
                         )
                       else
-                        const Pill(
+                        Pill(
                           'Not in recovery phrase',
                           icon: Icons.warning_amber_rounded,
-                          color: Rps.red,
+                          color: Theme.of(context).colorScheme.error,
                         ),
                       for (final tag in e.tags) Pill('#$tag'),
                     ],

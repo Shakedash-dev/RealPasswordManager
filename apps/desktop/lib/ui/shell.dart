@@ -36,8 +36,11 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
-    c.refresh();
-    if (c.paired) c.ping();
+    // Not during the first build: these notify the overlay above us.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      c.refresh();
+      if (c.paired) c.ping();
+    });
   }
 
   @override
@@ -159,14 +162,15 @@ class _ShellState extends State<Shell> {
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
-                    color: Rps.red.withValues(alpha: 0.08),
+                    color: Theme.of(context).colorScheme.error
+                        .withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.warning_amber_rounded,
-                        color: Rps.red,
+                        color: Theme.of(context).colorScheme.error,
                         size: 20,
                       ),
                       const SizedBox(width: 10),
@@ -175,13 +179,17 @@ class _ShellState extends State<Shell> {
                           c.uncovered > 0
                               ? '${c.uncovered} secrets are not in your recovery phrase.'
                               : 'New changes are not backed up yet.',
-                          style: t.bodyMedium?.copyWith(color: Rps.red),
+                          style: t.bodyMedium?.copyWith(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       Text(
                         'Fix',
-                        style: t.labelLarge?.copyWith(color: Rps.red),
+                        style: t.labelLarge?.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
                       ),
                     ],
                   ),
@@ -340,12 +348,14 @@ class _ShellState extends State<Shell> {
                                         color: cs.primary,
                                       ),
                                     if (!c.covered(e))
-                                      const Padding(
-                                        padding: EdgeInsets.only(left: 6),
+                                      Padding(
+                                        padding: const EdgeInsets.only(left: 6),
                                         child: Icon(
                                           Icons.warning_amber_rounded,
                                           size: 16,
-                                          color: Rps.red,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .error,
                                         ),
                                       ),
                                   ],
@@ -372,7 +382,7 @@ class _ShellState extends State<Shell> {
         ? cs.outline
         : r
         ? Rps.green
-        : Rps.red;
+        : Theme.of(context).colorScheme.error;
     return Container(
       margin: const EdgeInsets.all(12),
       padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
