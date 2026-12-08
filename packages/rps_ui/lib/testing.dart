@@ -14,7 +14,9 @@ Future<void> _font(String family, String path) async {
 }
 
 /// [fontsDir]: this package's fonts folder, relative to the test's package.
-Future<void> loadRpsFonts({String fontsDir = '../../packages/rps_ui/fonts'}) async {
+Future<void> loadRpsFonts({
+  String fontsDir = '../../packages/rps_ui/fonts',
+}) async {
   await _font(Rps.display, '$fontsDir/RedHatDisplay.ttf');
   await _font(Rps.text, '$fontsDir/RedHatText.ttf');
   await _font(Rps.mono, '$fontsDir/RedHatMono.ttf');
