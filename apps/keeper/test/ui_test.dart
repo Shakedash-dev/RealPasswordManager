@@ -39,7 +39,11 @@ void main() {
       expect(find.text('Unlock on computer'), findsOneWidget);
       final tag = find.byKey(const Key('tag-label'));
       expect(t.widget<Text>(tag).data, 'Bank');
-      expect(find.text('Requested by work-laptop'), findsOneWidget);
+      expect(
+        t.widget<Text>(find.byKey(const Key('approval-host'))).data,
+        'work-laptop',
+      );
+      expect(find.byKey(const Key('countdown')), findsOneWidget);
       expect(
         find.bySemanticsLabel('Unlock "Bank" on work-laptop'),
         findsOneWidget,

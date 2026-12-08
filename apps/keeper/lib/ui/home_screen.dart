@@ -47,116 +47,138 @@ class HomeScreen extends StatelessWidget {
         }
         final entries = controller.entries;
         final hosts = controller.hosts;
-        const white = Colors.white;
-        final dimWhite = white.withValues(alpha: 0.78);
         return Scaffold(
           floatingActionButton: FloatingActionButton.extended(
             key: const Key('pair'),
-            icon: const Icon(Icons.qr_code_2_rounded),
+            icon: const Icon(Icons.qr_code_scanner_rounded),
             label: const Text('Pair computer'),
             onPressed: () => _go(context, PairScreen(controller: controller)),
           ),
           body: Stack(
             children: [
-              ListView(
-                padding: const EdgeInsets.only(bottom: 104),
-                children: [
-                  Band(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Text(
-                              'RPS Keeper',
-                              style: t.titleMedium?.copyWith(color: dimWhite),
-                            ),
-                            const Spacer(),
-                            IconButton(
-                              key: const Key('open-activity'),
-                              tooltip: 'Activity',
-                              color: white,
-                              icon: const Icon(Icons.history_rounded),
-                              onPressed: () => _go(
-                                context,
-                                ActivityScreen(controller: controller),
+              CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Band(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const RpsLockup(
+                                size: 24,
+                                color: Colors.white,
+                                bit: Color(0xFFB9C4FF),
                               ),
-                            ),
-                            IconButton(
-                              key: const Key('open-recovery'),
-                              tooltip: 'Recovery',
-                              color: white,
-                              icon: const Icon(
-                                Icons.health_and_safety_outlined,
+                              const Spacer(),
+                              IconButton(
+                                key: const Key('open-activity'),
+                                tooltip: 'Activity',
+                                color: Colors.white,
+                                icon: const Icon(Icons.history_rounded),
+                                onPressed: () => _go(
+                                  context,
+                                  ActivityScreen(controller: controller),
+                                ),
                               ),
-                              onPressed: () => _go(
-                                context,
-                                RecoveryScreen(controller: controller),
+                              IconButton(
+                                key: const Key('open-recovery'),
+                                tooltip: 'Recovery',
+                                color: Colors.white,
+                                icon: const Icon(
+                                  Icons.health_and_safety_outlined,
+                                ),
+                                onPressed: () => _go(
+                                  context,
+                                  RecoveryScreen(controller: controller),
+                                ),
                               ),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+                          Text(
+                            controller.keeper.name,
+                            style: t.displaySmall?.copyWith(
+                              color: Colors.white,
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          controller.keeper.name,
-                          style: t.displaySmall?.copyWith(color: white),
-                        ),
-                        const SizedBox(height: 16),
-                        _StatusPill(controller: controller),
-                      ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${entries.length} ${entries.length == 1 ? 'key' : 'keys'} locked in this phone  ·  '
+                            '${hosts.length} ${hosts.length == 1 ? 'computer' : 'computers'}',
+                            style: t.bodyMedium?.copyWith(
+                              color: Colors.white.withValues(alpha: 0.8),
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          _StatusPill(controller: controller),
+                        ],
+                      ),
                     ),
                   ),
                   if (controller.restoring)
-                    RestoreBanner(controller: controller),
-                  _Section('Secrets', entries.length),
+                    SliverToBoxAdapter(
+                      child: RestoreBanner(controller: controller),
+                    ),
+                  SliverToBoxAdapter(
+                    child: _Section('Secrets', entries.length),
+                  ),
                   if (entries.isEmpty)
-                    const _Empty(
-                      'Nothing stored yet',
-                      'On a paired computer: rps add "GitHub"',
-                    ),
-                  for (final e in entries)
-                    ListTile(
-                      leading: _TypeBadge(e.type),
-                      title: Text(e.label),
-                      subtitle: Text(
-                        [
-                          typeName(e.type),
-                          if (e.policy.release == Release.phoneOnly)
-                            'phone only',
-                          if (e.policy.minIntervalSeconds > 0)
-                            'limit ${e.policy.minIntervalSeconds}s',
-                        ].join('  ·  '),
+                    const SliverToBoxAdapter(
+                      child: _Empty(
+                        Icons.key_rounded,
+                        'Nothing stored yet',
+                        'Add a secret on a paired computer. Its key is made and kept here.',
                       ),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () => _go(
-                        context,
-                        EntryScreen(controller: controller, entry: e),
+                    )
+                  else
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      sliver: SliverList.list(
+                        children: [
+                          for (final e in entries)
+                            _Row(
+                              key: Key('entry-${e.label}'),
+                              leading: _TypeBadge(e.type),
+                              title: e.label,
+                              subtitle: [
+                                typeName(e.type),
+                                if (e.policy.minIntervalSeconds > 0)
+                                  'once per ${e.policy.minIntervalSeconds}s',
+                              ].join('  ·  '),
+                              trailing: e.policy.release == Release.phoneOnly
+                                  ? const _Chip(
+                                      Icons.smartphone_rounded,
+                                      'Phone only',
+                                    )
+                                  : null,
+                              onTap: () => _go(
+                                context,
+                                EntryScreen(controller: controller, entry: e),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  _Section('Computers', hosts.length),
+                  SliverToBoxAdapter(
+                    child: _Section('Computers', hosts.length),
+                  ),
                   if (hosts.isEmpty)
-                    const _Empty(
-                      'No computer paired',
-                      'Run rps pair on your computer, then tap Pair computer and scan its QR',
-                    ),
-                  for (final h in hosts)
-                    ListTile(
-                      leading: const _TypeBadge(null),
-                      title: Text(h.name),
-                      subtitle: Text(
-                        controller.keeper.lockoutFor(h.pub) != null
-                            ? 'Paused after repeated denials. Tap to resume.'
-                            : 'Paired ${h.pairedAt.toLocal().toString().substring(0, 10)}  ·  key ${hexEncode(h.pub).substring(0, 8)}',
+                    const SliverToBoxAdapter(
+                      child: _Empty(
+                        Icons.laptop_rounded,
+                        'No computer paired',
+                        'Open RPS on your computer, choose Show pairing code, then tap Pair computer.',
                       ),
-                      onTap: controller.keeper.lockoutFor(h.pub) != null
-                          ? controller.clearLockouts
-                          : null,
-                      trailing: IconButton(
-                        tooltip: 'Remove ${h.name}',
-                        icon: Icon(Icons.link_off_rounded, color: cs.error),
-                        onPressed: () => _confirmRemove(context, h),
+                    )
+                  else
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      sliver: SliverList.list(
+                        children: [for (final h in hosts) _hostRow(context, h)],
                       ),
                     ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 110)),
                 ],
               ),
               ValueListenableBuilder<Prompt?>(
@@ -177,13 +199,37 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
+  Widget _hostRow(BuildContext context, TrustedHost h) {
+    final paused = controller.keeper.lockoutFor(h.pub) != null;
+    final d = h.pairedAt.toLocal();
+    return _Row(
+      key: Key('host-${h.name}'),
+      leading: const _TypeBadge(null),
+      title: h.name,
+      subtitle: paused
+          ? 'Paused after repeated denials. Tap to resume.'
+          : 'Paired ${d.day} ${_months[d.month - 1]} ${d.year}  ·  key ${hexEncode(h.pub).substring(0, 8)}',
+      warn: paused,
+      onTap: paused ? controller.clearLockouts : null,
+      trailing: PopupMenuButton<String>(
+        key: Key('host-menu-${h.name}'),
+        tooltip: 'More',
+        icon: const Icon(Icons.more_vert_rounded),
+        onSelected: (_) => _confirmRemove(context, h),
+        itemBuilder: (_) => [
+          PopupMenuItem(value: 'remove', child: Text('Remove ${h.name}')),
+        ],
+      ),
+    );
+  }
+
   Future<void> _confirmRemove(BuildContext context, TrustedHost h) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Remove ${h.name}?'),
         content: const Text(
-          'It will no longer be able to ask for secrets. Its stored copies stay unreadable.',
+          'It will no longer be able to ask this phone for anything. What it stored stays encrypted.',
         ),
         actions: [
           TextButton(
@@ -192,7 +238,8 @@ class HomeScreen extends StatelessWidget {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: Rps.red,
+              backgroundColor: Theme.of(c).colorScheme.error,
+              foregroundColor: Theme.of(c).colorScheme.onError,
               minimumSize: const Size(64, 44),
             ),
             onPressed: () => Navigator.pop(c, true),
@@ -268,7 +315,7 @@ class _Section extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 28, 20, 6),
+      padding: const EdgeInsets.fromLTRB(20, 26, 20, 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.baseline,
         textBaseline: TextBaseline.alphabetic,
@@ -282,22 +329,147 @@ class _Section extends StatelessWidget {
   }
 }
 
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
 class _Empty extends StatelessWidget {
+  final IconData icon;
   final String title;
   final String hint;
-  const _Empty(this.title, this.hint);
+  const _Empty(this.icon, this.title, this.hint);
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 6, 20, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: cs.outlineVariant, width: 1.5),
+      ),
+      child: Row(
         children: [
-          Text(title, style: t.bodyLarge),
+          Icon(icon, color: cs.outline),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: t.titleSmall),
+                const SizedBox(height: 2),
+                Text(hint, style: t.bodySmall),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One row of a list, on its own rounded surface.
+class _Row extends StatelessWidget {
+  final Widget leading;
+  final String title;
+  final String subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final bool warn;
+  const _Row({
+    super.key,
+    required this.leading,
+    required this.title,
+    required this.subtitle,
+    this.trailing,
+    this.onTap,
+    this.warn = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Material(
+        color: cs.brightness == Brightness.dark ? Rps.nightSurface : Rps.mist,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+            child: Row(
+              children: [
+                leading,
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: t.titleMedium,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: t.bodySmall?.copyWith(
+                          color: warn ? cs.error : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+                if (onTap != null && trailing == null || trailing is _Chip)
+                  Icon(Icons.chevron_right_rounded, color: cs.outline),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Chip extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _Chip(this.icon, this.text);
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
+      decoration: BoxDecoration(
+        color: cs.primaryContainer,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: cs.onPrimaryContainer),
+          const SizedBox(width: 4),
           Text(
-            hint,
-            style: Rps.w(Rps.mono, 13, 500, color: t.bodySmall?.color),
+            text,
+            style: t.labelSmall?.copyWith(color: cs.onPrimaryContainer),
           ),
         ],
       ),

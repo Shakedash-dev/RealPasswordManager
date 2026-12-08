@@ -61,7 +61,13 @@ class _SplitKey extends CustomPainter {
 class RpsLockup extends StatelessWidget {
   final double size;
   final Color? color;
-  const RpsLockup({super.key, this.size = 28, this.color});
+  final Color bit;
+  const RpsLockup({
+    super.key,
+    this.size = 28,
+    this.color,
+    this.bit = Rps.cobalt,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -69,7 +75,7 @@ class RpsLockup extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SplitKeyLogo(size: size * 1.4, color: c),
+        SplitKeyLogo(size: size * 1.4, color: c, bit: bit),
         const SizedBox(width: 6),
         Text(
           'RPS',

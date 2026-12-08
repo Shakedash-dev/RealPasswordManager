@@ -44,7 +44,7 @@ class _CameraUnavailable extends StatelessWidget {
   );
 }
 
-/// Pairing: the computer shows a QR (`rps pair`); this screen scans it, or
+/// Pairing: the computer shows a QR (desktop app or `rps pair`); this screen scans it, or
 /// takes the 16-character code typed in. Closes once the computer is paired.
 class PairScreen extends StatefulWidget {
   final KeeperController controller;
@@ -131,22 +131,22 @@ class _PairScreenState extends State<PairScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
           children: [
-            Text('On the computer, run', style: t.bodyLarge),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: cs.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                'rps pair',
-                style: Rps.w(Rps.mono, 16, 600, color: cs.onSurface),
-              ),
+            Text(
+              'On your computer, open RPS and choose Show pairing code. '
+              'Point this phone at the QR code it shows.',
+              style: t.bodyLarge,
             ),
             const SizedBox(height: 6),
-            Text(
-              'and point this phone at the QR code it shows.',
+            Text.rich(
+              TextSpan(
+                text: 'From a terminal: ',
+                children: [
+                  TextSpan(
+                    text: 'rps pair',
+                    style: Rps.w(Rps.mono, 13, 600, color: cs.onSurface),
+                  ),
+                ],
+              ),
               style: t.bodySmall,
             ),
             const SizedBox(height: 20),

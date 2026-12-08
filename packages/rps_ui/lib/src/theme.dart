@@ -53,7 +53,7 @@ abstract final class Rps {
       secondary: dark ? const Color(0xFFB8C0D8) : const Color(0xFF3B4256),
       onSecondary: dark ? night : paper,
       error: dark ? const Color(0xFFFF6B6F) : red,
-      onError: paper,
+      onError: dark ? night : paper,
       surface: dark ? night : paper,
       onSurface: dark ? const Color(0xFFEEF1F6) : ink,
       surfaceContainerHighest: dark ? nightSurface : mist,
