@@ -106,6 +106,10 @@ Types: `password`, `totp`, `note`, `seed_phrase`, `file`, `bytes`.
 - Store: `~/.local/share/rps/` -> `index.json` (id, label, type, tags, url, created) + `blobs/<id>.rpsblob`. Mode 0700/0600.
 - No secret ever cached. Plaintext buffers zeroed after use (best effort in Dart).
 - Sinks for host-released secrets: `--stdout`, `--clip` (auto-clear 15 s), `--type` (xdotool/ydotool), `--out FILE` (0600).
+- `rps show` (text types) displays the host-released plaintext in the terminal's alternate screen and clears it on
+  Enter, Ctrl-C or after 30 s, so it is not left in scrollback (owner's choice, Dec 2026; earlier `show` displayed on
+  the phone). `rps show --show-on-phone` uses reveal mode `phone`: the phone displays it and nothing is sent back.
+  TOTP seeds and `phone_only` entries always go to the phone.
   Browser extension via native messaging is a later milestone.
 - `rps` never has a "list all secrets" command. `rps ls` lists labels only.
 

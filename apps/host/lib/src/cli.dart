@@ -71,7 +71,13 @@ ArgParser _parser() {
     ..addOption('out', help: 'Write to FILE with mode 0600')
     ..addFlag('force', negatable: false)
     ..addOption('reason', help: 'Shown on the phone as untrusted host text');
-  p.addCommand('show').addOption('reason');
+  p.addCommand('show')
+    ..addFlag(
+      'show-on-phone',
+      negatable: false,
+      help: 'Show it on the phone screen instead; nothing is sent back',
+    )
+    ..addOption('reason');
   p.addCommand('totp')
     ..addFlag('clip', negatable: false)
     ..addOption('reason');
@@ -617,20 +623,99 @@ Future<int> _get(HostStore store, ArgResults c, _Net addrOverride) async {
   });
 }
 
+/// `rps show`: the phone decrypts and sends the plaintext back, and it is
+/// shown in the terminal (alternate screen, cleared after Enter or 30 s, so
+/// it stays out of scrollback). `--show-on-phone`: the phone displays it and
+/// sends nothing. TOTP seeds and phone-only entries always go to the phone.
 Future<int> _show(HostStore store, ArgResults c, _Net addrOverride) async {
   final e = store.resolve(_need(c, 'label'));
+  var onPhone = c['show-on-phone'] == true;
+  if (!onPhone && e.type == SecretType.totp) {
+    stderr.writeln(
+      'The seed of "${e.label}" never leaves the phone; showing it there. '
+      '(For a code: rps totp ${e.label})',
+    );
+    onPhone = true;
+  }
+  if (!onPhone && e.release == Release.phoneOnly) {
+    stderr.writeln(
+      '"${e.label}" is phone-only; it will be shown on the phone.',
+    );
+  }
+  if (!onPhone && !_isText(e.type)) {
+    throw _Usage(
+      '"${e.label}" is a ${typeToWire(e.type)}; use `rps get --out FILE` '
+      'or `rps show --show-on-phone`',
+    );
+  }
   final blob = store.readBlob(e.id);
   return _withKeeper(store, addrOverride, (client, k) async {
-    await client.request(
+    final r = await client.request(
       Op.reveal,
-      {'entry_id': e.id, 'mode': 'phone', 'reason': ?c['reason']},
+      {
+        'entry_id': e.id,
+        'mode': onPhone ? 'phone' : 'host',
+        'reason': ?c['reason'],
+      },
       body: blob,
       onMatchCode: (code) =>
           waitingFor('Approve "${e.label}" on ${k.name}', code),
     );
-    stdout.writeln('Shown on ${k.name}.');
+    if (onPhone || r.json['shown_on_phone'] == true) {
+      stdout.writeln('Shown on ${k.name}.');
+      return Exit.ok;
+    }
+    final pt = r.body;
+    try {
+      await showInTerminal(e.label, pt);
+    } finally {
+      pt.fillRange(0, pt.length, 0);
+    }
     return Exit.ok;
   });
+}
+
+/// How long `rps show` leaves a secret on screen.
+Duration showFor = const Duration(seconds: 30);
+
+/// On a terminal: draws the secret on the alternate screen and clears it on
+/// Enter, Ctrl-C or after [showFor], so it is not left in scrollback. Not a
+/// terminal (pipe): writes it plainly, like `get --stdout`.
+Future<void> showInTerminal(String label, List<int> secret) async {
+  if (!stdout.hasTerminal) {
+    stdout.add(secret);
+    stdout.writeln();
+    await stdout.flush();
+    return;
+  }
+  const enterAlt = '\x1b[?1049h\x1b[H\x1b[2J', leaveAlt = '\x1b[2J\x1b[?1049l';
+  stdout.write(enterAlt);
+  stdout.writeln('$label\n');
+  stdout.add(secret);
+  stdout.writeln(
+    '\n\nPress Enter to clear (clears by itself in ${showFor.inSeconds} s).',
+  );
+  await stdout.flush();
+  final done = Completer<void>();
+  final sigint = ProcessSignal.sigint.watch().listen((_) {
+    if (!done.isCompleted) done.complete();
+  });
+  StreamSubscription<List<int>>? input;
+  if (stdin.hasTerminal) {
+    input = stdin.listen(
+      (_) {
+        if (!done.isCompleted) done.complete();
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+  }
+  await done.future.timeout(showFor, onTimeout: () {});
+  await input?.cancel();
+  await sigint.cancel();
+  stdout.write(leaveAlt);
+  await stdout.flush();
 }
 
 Future<int> _totp(HostStore store, ArgResults c, _Net addrOverride) async {

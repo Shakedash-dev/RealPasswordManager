@@ -281,13 +281,37 @@ void main() {
     src.deleteSync();
   });
 
-  test('show displays on phone', () async {
+  test('show prints on the computer; --show-on-phone on the phone', () async {
     await pair();
     await rps(['add', 'A', '--stdin'], stdinText: 'pw');
-    final r = await rps(['show', 'A']);
+    var r = await rps(['show', 'A']);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(out(r), 'pw\n'); // not a terminal: plain, like get --stdout
+    expect(ui.shown, isEmpty);
+    r = await rps(['show', 'A', '--show-on-phone']);
     expect(r.exitCode, 0);
-    expect(out(r), isNot(contains('pw\n')));
+    expect(out(r), isNot(contains('pw')));
     expect(ui.shown.single, 'pw');
+  });
+
+  test('show: phone-only and TOTP seeds still go to the phone', () async {
+    await pair();
+    await rps(['add', 'Seed', '--stdin', '--phone-only'], stdinText: 'a b c');
+    var r = await rps(['show', 'Seed']);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(out(r), isNot(contains('a b c')));
+    expect(ui.shown.last, 'a b c');
+    await rps([
+      'add',
+      'T',
+      '--type',
+      'totp',
+      '--stdin',
+    ], stdinText: 'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ');
+    r = await rps(['show', 'T']);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(out(r), isNot(contains('GEZDG')));
+    expect(ui.shown.last, contains('GEZDG'));
   });
 
   test('add --on-phone', () async {
