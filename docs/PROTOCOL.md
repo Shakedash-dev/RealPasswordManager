@@ -51,7 +51,7 @@ spaces and dashes are ignored, and 0/1/8 are read as O/I/B. The user runs `realp
      the host's handshake fails.
    - A successful msg2 proves the keeper holds both the code and the key's private half.
 3. Everything else matches the QR flow: pair_hello, burn before the prompt, 5 failed attempts
-   shared with the QR psk, 2-minute TTL, and confirmation of name and match code.
+   shared with the QR psk, 2-minute TTL, and confirmation of the name.
 
 Strength: a fake host can try to guess the code offline from one msg2. That is 2^80 work
 inside a 2-minute window. The QR keeps its full 32-byte random psk, and modes 2 and 4 never
@@ -61,7 +61,18 @@ accept each other's psk.
 
 All requests carry `op` and `id`; responses echo `id` and carry `ok`.
 Errors: `{"ok":false,"error":{"code":..,"message":..}}` with codes
-`bad_request unknown_entry mismatch denied rate_limited policy busy internal not_paired`.
+`bad_request unknown_entry mismatch denied rate_limited policy busy internal not_paired cloned early_refused`.
+
+Session additions (Dec 2026):
+- First request of a session: `tok` (hex, the last `next`, absent before the first). Its response: `next`.
+  `pair_hello`'s response carries the first `next`. A stale or missing token after the ratchet started -> `cloned`,
+  and the host stays blocked until it is removed and paired again.
+- Early data: msg1's payload may hold the first request (ops ping, unwrap, reveal, totp, delete, add_recovery,
+  max 32 KB) with `ts` (ms since epoch). Outside +-5 minutes of the phone's clock, or a msg1 ephemeral already
+  seen, -> `early_refused`; the host resends it in the session. A stale token in early data is also
+  `early_refused` (not `cloned`), because a replay could carry one.
+- Typed code: for wrap, unwrap, reveal, totp and delete the phone first sends an interim message `{id, code}`
+  (4 digits, no `ok`) and the host shows the code; the final response follows once the user typed it.
 
 | op | JSON | body in | body out |
 |---|---|---|---|
@@ -104,7 +115,8 @@ Keeper rules (all enforced in `rpm_core/lib/src/keeper.dart`, tested in `keeper_
 - Made on the phone at first run; only the public key is stored. Setting it is one-way: the same key again is a
   no-op, a different key is refused.
 - **Recovery wrap**: `HPKE(recovery_pub, DEK)`, RFC 9180 base mode, DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 /
-  ChaCha20-Poly1305, info = "RPM1 recovery", aad = `magic | version | entry_id`. Put in the blob header by `add`;
+  ChaCha20-Poly1305, info = "RPM1 recovery", aad = `magic | version | entry_id | "|" type | "|" release`. A wrap under the older aad
+  (`magic | version | entry_id`) is still accepted; `restore` then forces `phone_only`. Put in the blob header by `add`;
   for older entries `add_recovery` returns it and the host keeps it in `index.json` (`recovery_wrap`, base64).
 - **Backup file** (`realpm backup FILE`, mode 0600): JSON `{"rpm_backup":1, "created", "entries":[index entry +
   "blob": base64]}`. No `host.json` (host identity) or `keeper.json` (pairing). `realpm restore-backup FILE` needs an
@@ -164,7 +176,7 @@ Pairing over the relay:
 3. Host runs IKpsk2 (mode 2) to that key over the pairing topics, then sends
    `pair_hello{name, ..., relay:{h2k, k2h}}` with two fresh random topics. A swapped keeper key cannot complete
    msg2 without the psk, so the host skips it and waits for the next announcement.
-4. Phone confirms name and match code, stores host static + topics, subscribes to them, answers ok. The pairing
+4. Phone confirms the name, stores host static + topics, subscribes to them, answers ok. The pairing
    topics are dropped.
 
 Limits of the public ntfy.sh server: a daily message quota per IP (the number is not documented; the sandbox

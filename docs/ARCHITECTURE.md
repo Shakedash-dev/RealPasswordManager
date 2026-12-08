@@ -15,7 +15,8 @@ crypto labels, file formats, store folder and app ids too, so installs and data 
 
 | Attacker | Gets | Verdict |
 |---|---|---|
-| Smash-and-grab stealer on host | Ciphertext blobs + metadata index | Blocked |
+| Smash-and-grab stealer on host (copies the files and leaves) | Ciphertext blobs + metadata index. The computer key is in the login keyring, not in the folder, where a keyring exists | Blocked if the key was in the keyring. If it was in the file (no keyring), the copy can open at most one session before the session ratchet blocks both copies (section 5); it still needs a biometric and the typed code for every secret |
+| Same-user malware that also reads the unlocked keyring | The computer key | Not blocked by the keyring. The ratchet detects a copy used from another machine and blocks the computer; malware staying on the real computer is the RAT row |
 | Resident malware on host (RAT), long window | Every secret revealed during the window, plus the ability to request reveals | Reduced, not blocked |
 | Stolen phone, locked | Nothing (Keystore keys need biometric per use) | Blocked |
 | Stolen phone + host | Entries the attacker can biometric-approve | Needs your biometric |
@@ -91,7 +92,7 @@ data, after restarts) with no addresses and no re-pairing.
 - **Relay**: an ntfy-compatible pub/sub server, default `https://ntfy.sh` (free, no account), configurable so it can
   be self-hosted. The relay is a dumb pipe: it carries the same Noise messages as before and sees only ciphertext.
 - **Noise is unchanged**: Noise_IK_25519_ChaChaPoly_SHA256 for sessions, IKpsk2 for pairing. Freshness (nonces,
-  ephemeral keys), forward secrecy, host authentication and number matching all come from Noise, not from the relay.
+  ephemeral keys), forward secrecy and host authentication come from Noise, not from the relay.
 - **Topics**: per paired host, two random 128-bit topic names (host->keeper, keeper->host), chosen by the host and
   sent inside the encrypted `pair_hello`, then stored on both sides. Knowing a topic lets someone read ciphertext or post junk; junk from an unknown host static is
   dropped before any prompt, as before.
@@ -101,11 +102,59 @@ data, after restarts) with no addresses and no re-pairing.
   plus the same as a 16-character code for phones without a working camera. The phone scans it (or the user types
   the code) and posts its keeper public key to `pair_topic`. The host then runs IKpsk2 to that key with the psk; a
   relay that swapped the key cannot finish msg2 without the psk. The user confirms the computer's name and 2-digit
-  code on the phone. Single use, 2-minute TTL, 5 attempts.
+  confirms the computer's name on the phone. Single use, 2-minute TTL, 5 attempts.
 - Later sessions: plain IK over the host's topics. Keeper rejects unknown host statics before any application data.
 - **Large files**: the free relay rate-limits and caps message size, so v1 over ntfy.sh is meant for passwords, notes,
   TOTP and small files (limit in PROTOCOL.md). Big files need a self-hosted relay or a later attachment path.
 - The direct-TCP transport stays in the code as a test and development transport only.
+
+### Typed code (replaces number matching, owner's decision, Dec 2026)
+
+The old 2-digit match code was derived from the handshake, so a host-side attacker could compute it and show the
+same number. Now, for every secret operation (wrap, unwrap, reveal on phone, totp, delete) the **phone** draws a
+random 4-digit code (bias-free), sends it to the computer inside the encrypted session, and the computer shows it.
+The user must type it on the phone before the biometric prompt. 3 wrong tries or a cancel = denied (counts toward
+the lockout, audited as `code:wrong`). This proves the person at the phone is looking at this computer's screen
+right now; a RAT on the computer still sees the code, so it does not stop a RAT (section 1). Pairing, restore and
+add_recovery do not ask for it (pairing has its own 80-bit code; the other two are explicit maintenance flows).
+
+### Session ratchet (copied computer files)
+
+Every session's first request carries `tok`, the phone's answer carries `next` (16 random bytes); the computer
+stores it in `session.json` and sends it next time. The phone keeps the current token plus up to 4 recent pending
+ones (two local apps racing, a lost reply). A token older than that, or none once the ratchet started, means two
+machines hold the same key: the host is marked `cloned`, both copies are refused before any prompt, and the phone
+shows it. Re-presenting the current token is allowed so a lost reply cannot lock out the real computer; so after
+the files are copied, the copy and the real computer can each get through about once before one falls behind and
+is caught. Unblocking = remove the computer on the phone and pair again.
+
+The computer key itself goes into the Secret Service login keyring (`secret-tool`) when one is available; host.json
+then only names the keyring entry. An older host.json with the key is moved into the keyring on first use.
+`RPM_KEYRING=0` keeps it in the file. Lockouts (3 denials -> 5 minutes) and the ratchet state are persisted on the
+phone, so restarting the app does not reset them.
+
+### Speed
+
+Measured problem: a command took about 10 relay round trips. Changes:
+- The first request rides inside the Noise msg1 payload ("early data") for ping, unwrap, reveal, totp, delete and
+  add_recovery (max 32 KB). It carries the computer's clock (`ts`); the phone keeps the msg1 ephemerals it has seen
+  for 10 minutes and refuses early data outside +-5 minutes or seen before (`early_refused`, the computer then
+  sends the request again inside the session). So a recorded msg1 cannot trigger a prompt again, with one gap: the cache is in memory,
+  so in the 5 minutes after the app restarts a recording could raise one unwanted prompt. The attacker cannot read
+  the code or the answer (no ephemeral private key), so the user cannot complete it. wrap stays in-session.
+- Relay publishes are sent in parallel, the relay connection is warmed up, the desktop app keeps one subscription
+  open, and session closes happen after the answer is shown instead of before.
+- Modelled with a simulated relay (tests): CLI 10.3 -> 5.2 round trips, desktop unlock 11.4 -> 2.2. Real ntfy.sh
+  latency was not measured (the sandbox is rate-limited there).
+
+### Phone screen off (Android)
+
+The foreground service already received requests with the screen off, but the prompt only appeared once the
+screen was on. Now a request turns the screen on through a full-screen-intent notification and the approval
+screen is shown over the lock screen (`showWhenLocked`, `turnScreenOn`) behind a cover; the code entry and
+biometric run only after the user unlocks (`requestDismissKeyguard`). A partial wake lock is held while the
+request is brought forward. The home screen has a setup card for battery optimisation and the Android 14+
+full-screen-intent permission. Not verified on a device: Doze, OEM battery savers and lock-screen behaviour vary.
 
 ## 6. Protocol (inside Noise transport, CBOR-free: simple length-prefixed JSON v1)
 
@@ -145,7 +194,7 @@ trust: it never caches plaintext, decrypts one entry per approval, and wipes the
 
 - Reveal shows the password for 30 s; Copy puts it on the clipboard and clears it after 20 s if it is still there
   (clipboard managers may keep their own history: outside our control).
-- Every phone round trip shows a full-window overlay with the match code the phone shows.
+- Every phone round trip shows a full-window overlay with the code to type on the phone.
 - File entries are saved through the same 0600-before-write path as `realpm get --out`.
 - The password generator uses `Random.secure()`, drops look-alike characters and keeps every enabled class.
 - `apps/host/tool/demo_phone.dart` is a development-only simulated phone (keys in process memory). Never ship it.
@@ -163,7 +212,10 @@ nothing on the host expects the phrase.
   (screenshots and a Copy button allowed: the owner decides how to store it, Dec 2026), 3 words checked back, then wiped: the phone keeps only the public key. The app shows
   nothing else until this is done, and `wrap` is refused until it is. The phrase cannot be changed or turned off
   (a swap would split secrets across two phrases). RPM never asks for it on a host.
-- **Every new blob** carries `recovery_wrap = HPKE(recovery_pub, DEK)`, info `RPM1 recovery`, aad = the K_e wrap AAD.
+- **Every new blob** carries `recovery_wrap = HPKE(recovery_pub, DEK)`, info `RPM1 recovery`, aad = the K_e wrap AAD + `|type|release`, so a host cannot relabel the type or drop `phone_only` on restore
+  without the wrap failing to open (restore tries both release values the host could honestly have).
+  Wraps made before this change (aad = K_e wrap AAD only) still open, but such an entry is restored as `phone_only`,
+  because the host's claimed type and release cannot be checked.
   The host builds it from the public key in the `wrap` answer, so no extra prompt. Entries made before the phrase get
   it via `realpm add-recovery` (one prompt each); the wrap is then kept in `index.json`.
 - **Host backup**: `realpm backup FILE` writes index + blobs (no host identity, no pairing keys) to one 0600 file. Store

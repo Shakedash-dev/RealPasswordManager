@@ -274,6 +274,41 @@ void main() {
     });
 
     test(
+      'a wrap from before the binding still restores, as phone-only',
+      () async {
+        final key = await oldPhone.phrase.keyPair();
+        final id = Uint8List.fromList(List.generate(16, (i) => i + 1));
+        final dek = Uint8List.fromList(List.generate(32, (i) => 255 - i));
+        final wrap = await hpkeSeal(
+          key.pk,
+          recoveryInfo,
+          legacyRecoveryAad(id),
+          dek,
+        );
+        final blob = await sealBlob(
+          entryId: id,
+          type: SecretType.password,
+          wrappedDek: Uint8List(60),
+          dek: dek,
+          plaintext: b('old secret'),
+          recoveryWrap: wrap,
+        );
+        // Offline recovery opens it.
+        expect(utf8.decode(await recoverBlob(blob, key)), 'old secret');
+        // Restore takes it, but nothing of it can go to a computer any more.
+        await newPhone.keeper.beginRestore(key);
+        await c.request(Op.restore, {
+          'entry_id': hexEncode(id),
+          'label': 'Old',
+          'type': 'password',
+        }, body: wrap);
+        final e = newPhone.keeper.state.entries[hexEncode(id)]!;
+        expect(e.policy.release, Release.phoneOnly);
+        expect(newPhone.vault.prompts.single.label, 'Old (phone only)');
+      },
+    );
+
+    test(
       'wrong phrase, duplicates and an expired session are refused',
       () async {
         await newPhone.keeper.beginRestore(

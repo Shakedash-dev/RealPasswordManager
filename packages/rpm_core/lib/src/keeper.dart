@@ -1048,7 +1048,7 @@ class Keeper {
         releaseFromWire(j['release']) == Release.phoneOnly) {
       policy = policy.copyWith(release: Release.phoneOnly);
     }
-    final Uint8List dek;
+    Uint8List dek;
     try {
       dek = await hpkeOpen(
         _restoreKey!,
@@ -1057,10 +1057,23 @@ class Keeper {
         recoveryWrap,
       );
     } on HpkeException {
-      throw RpmError(
-        ErrorCode.mismatch,
-        'not wrapped to this recovery phrase, or tampered',
-      );
+      // A wrap from before type and release were bound. The computer could
+      // be lying about both, so the entry comes back phone-only: nothing of
+      // it can then be released to a computer.
+      try {
+        dek = await hpkeOpen(
+          _restoreKey!,
+          recoveryInfo,
+          legacyRecoveryAad(entryId),
+          recoveryWrap,
+        );
+        policy = policy.copyWith(release: Release.phoneOnly);
+      } on HpkeException {
+        throw RpmError(
+          ErrorCode.mismatch,
+          'not wrapped to this recovery phrase, or tampered',
+        );
+      }
     }
     final prompt = Prompt(
       action: PromptAction.restore,

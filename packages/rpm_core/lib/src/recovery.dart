@@ -25,6 +25,10 @@ Uint8List recoveryAad(Uint8List entryId, SecretType type, Release release) =>
       ...utf8.encode('|${typeToWire(type)}|${releaseToWire(release)}'),
     ]);
 
+/// AAD of recovery wraps made before Dec 2026 (entry id only). Still opened,
+/// so older entries stay recoverable; restore makes them phone-only.
+Uint8List legacyRecoveryAad(Uint8List entryId) => BlobHeader.wrapAad(entryId);
+
 Future<Uint8List> recoveryWrapDek(
   Uint8List recoveryPub,
   Uint8List entryId,
@@ -53,14 +57,13 @@ Future<Uint8List> recoverBlob(Uint8List blob, HpkeKeyPair key) async {
   final wrap = h.recoveryWrap;
   if (wrap == null) throw RecoveryException('blob has no recovery wrap');
   Uint8List? dek;
-  for (final release in Release.values) {
+  for (final aad in [
+    for (final release in Release.values)
+      recoveryAad(h.entryId, h.type, release),
+    legacyRecoveryAad(h.entryId),
+  ]) {
     try {
-      dek = await hpkeOpen(
-        key,
-        recoveryInfo,
-        recoveryAad(h.entryId, h.type, release),
-        wrap,
-      );
+      dek = await hpkeOpen(key, recoveryInfo, aad, wrap);
       break;
     } on HpkeException {
       continue;
