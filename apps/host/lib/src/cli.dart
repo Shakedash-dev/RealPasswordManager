@@ -84,9 +84,10 @@ ArgParser _parser() {
         help: 'Also drop the local copy if the phone no longer knows it',
       );
   p.addCommand('keeper');
-  p.addCommand('recover')
-    ..addOption('key-file', help: 'File holding the recovery key text')
-    ..addOption('out', help: 'Directory to write decrypted entries into');
+  p.addCommand('backup').addFlag('force', negatable: false);
+  p.addCommand('restore-backup');
+  p.addCommand('add-recovery');
+  p.addCommand('restore');
   return p;
 }
 
@@ -106,8 +107,13 @@ Usage: rps [--relay URL] <command> [options]
   totp <label>         Get the current code (the seed never leaves the phone) [--clip]
   rm <label>           Delete on the phone (confirm there) and locally
   keeper               Show the paired phone and relay
-  recover --out DIR    Phone lost: decrypt every entry with the offline recovery key
-                         (--key-file F, or type it when asked). No phone needed.
+
+Backup and recovery (any 2 of: phone, recovery phrase / this computer, backup):
+  backup <file>        Write all entries (encrypted) to a file; keep it somewhere safe
+  restore-backup <file>  New computer: load a backup, then `rps pair`
+  restore              New phone restored from its recovery phrase: move every
+                         entry onto it (approve each on the phone)
+  add-recovery         Cover entries made before the phone had a recovery phrase
 
 Phone and computer talk through an untrusted relay (end-to-end encrypted),
 so they do not need to be on the same network.
@@ -154,9 +160,12 @@ Future<int> runRps(
           final rec = r.json['recovery'];
           stdout.writeln(
             rec == null
-                ? 'Recovery key: off'
-                : 'Recovery key: on (fingerprint $rec)',
+                ? 'Recovery phrase: not set up yet (finish setup on the phone)'
+                : 'Recovery phrase: set up (fingerprint $rec)',
           );
+          if (r.json['restoring'] == true) {
+            stdout.writeln('Phone is waiting for `rps restore`.');
+          }
           return Exit.ok;
         });
       case 'ls':
@@ -173,8 +182,14 @@ Future<int> runRps(
         return await _rm(store, cmd, addrOverride);
       case 'keeper':
         return _keeperCmd(store, cmd);
-      case 'recover':
-        return await _recover(store, cmd);
+      case 'backup':
+        return _backup(store, cmd);
+      case 'restore-backup':
+        return _restoreBackup(store, cmd);
+      case 'add-recovery':
+        return await _addRecovery(store, addrOverride);
+      case 'restore':
+        return await _restore(store, addrOverride);
     }
     return Exit.usage;
   } on _Usage catch (e) {
@@ -464,6 +479,7 @@ int _ls(HostStore store, ArgResults c) {
   for (final e in entries) {
     final extra = [
       if (e.release == Release.phoneOnly) 'phone-only',
+      if (store.recoveryWrapOf(e) == null) 'NO RECOVERY (rps add-recovery)',
       if (e.url != null) e.url!,
       ...e.tags.map((t) => '#$t'),
     ].join('  ');
@@ -547,6 +563,11 @@ Future<int> _add(HostStore store, ArgResults c, _Net addrOverride) async {
       r.body,
     );
     stdout.writeln('Saved "$label" (${id.substring(0, 8)}).');
+    // stderr: keeps `rps add` output on stdout scriptable.
+    stderr.writeln(
+      'Not in a backup yet. If this computer is lost, so is this entry: '
+      '`rps backup <file>`.',
+    );
     return Exit.ok;
   });
 }
@@ -766,65 +787,151 @@ int _keeperCmd(HostStore store, ArgResults c) {
   return Exit.ok;
 }
 
-const _extFor = {
-  SecretType.password: 'txt',
-  SecretType.totp: 'otpauth.txt',
-  SecretType.note: 'txt',
-  SecretType.seedPhrase: 'txt',
-  SecretType.file: 'bin',
-  SecretType.bytes: 'bin',
-};
-
-Future<int> _recover(HostStore store, ArgResults c) async {
-  final outDir = c['out'] as String? ?? (throw _Usage('missing --out DIR'));
-  final String keyText;
-  if (c['key-file'] != null) {
-    keyText = File(c['key-file'] as String).readAsStringSync();
-  } else if (stdin.hasTerminal) {
-    keyText = readHidden('Recovery key: ');
-  } else {
-    keyText = await utf8.decoder.bind(stdin).join();
+int _backup(HostStore store, ArgResults c) {
+  final path = _need(c, 'file');
+  final f = File(path);
+  if (f.existsSync() && c['force'] != true) {
+    throw _Usage('$path exists (--force to overwrite)');
   }
-  final HpkeKeyPair key;
-  try {
-    key = await HpkeKeyPair.fromPrivate(await decodeRecoveryKey(keyText));
-  } on RecoveryException catch (e) {
-    throw _Usage(e.message);
-  }
-  final dir = Directory(outDir);
-  if (dir.existsSync() && dir.listSync().isNotEmpty) {
-    throw _Usage('$outDir is not empty');
-  }
-  dir.createSync(recursive: true);
-  if (!Platform.isWindows) Process.runSync('chmod', ['700', dir.path]);
-  stderr.writeln(
-    'Recovery key fingerprint ${await recoveryFingerprint(key.pk)}',
+  final n = store.writeBackup(f);
+  stdout.writeln('Wrote $n entries to $path (0600).');
+  stdout.writeln(
+    'Everything secret in it is encrypted: it is useless without your phone '
+    'or your recovery phrase. Labels, URLs and tags are readable.\n'
+    'Keep it apart from the recovery phrase.',
   );
-  var ok = 0;
-  final failed = <String>[];
-  final used = <String>{};
-  for (final e in store.index) {
+  final open = store.index.where((e) => store.recoveryWrapOf(e) == null);
+  if (open.isNotEmpty) {
+    stdout.writeln(
+      'Not covered by the recovery phrase (lost if the phone is lost): '
+      '${open.map((e) => e.label).join(', ')}. Run `rps add-recovery`.',
+    );
+  }
+  return Exit.ok;
+}
+
+int _restoreBackup(HostStore store, ArgResults c) {
+  final path = _need(c, 'file');
+  final f = File(path);
+  if (!f.existsSync()) throw _Usage('no such file: $path');
+  final n = store.restoreBackup(f);
+  stdout.writeln('Restored $n entries.');
+  stdout.writeln(
+    'Next: `rps pair` and scan the QR with your phone. On the phone, remove '
+    'the old computer from the list.',
+  );
+  return Exit.ok;
+}
+
+/// Runs [f]; when the phone says to slow down, waits and tries again.
+Future<T> _patient<T>(Future<T> Function() f) async {
+  for (var i = 0; ; i++) {
     try {
-      final pt = await recoverBlob(store.readBlob(e.id), key);
-      var base = e.label.replaceAll(RegExp(r'[^A-Za-z0-9._ -]'), '_').trim();
-      if (base.isEmpty || base.startsWith('.')) base = 'entry_$base';
-      var name = '$base.${_extFor[e.type]}';
-      if (!used.add(name)) {
-        name = '$base.${e.id.substring(0, 8)}.${_extFor[e.type]}';
-      }
-      used.add(name);
-      writeSecretFile('${dir.path}/$name', pt);
-      pt.fillRange(0, pt.length, 0);
-      ok++;
-    } catch (err) {
-      failed.add('${e.label}: ${err is RecoveryException ? err.message : err}');
+      return await f();
+    } on RpsError catch (e) {
+      if (e.code != ErrorCode.rateLimited || i >= 5) rethrow;
+      final s =
+          int.tryParse(
+            RegExp(r'(\d+)s').firstMatch(e.message)?.group(1) ?? '',
+          ) ??
+          60;
+      stderr.writeln('Phone asks to slow down; waiting ${s}s...');
+      await Future<void>.delayed(Duration(seconds: s));
     }
   }
-  stdout.writeln(
-    'Recovered $ok of ${store.index.length} entries into ${dir.path}.',
-  );
-  for (final f in failed) {
-    stdout.writeln('  not recovered: $f');
+}
+
+Future<int> _addRecovery(HostStore store, _Net addrOverride) async {
+  final todo = store.index
+      .where((e) => store.recoveryWrapOf(e) == null)
+      .toList();
+  if (todo.isEmpty) {
+    stdout.writeln('Every entry is covered by the recovery phrase.');
+    return Exit.ok;
   }
-  return failed.isEmpty ? Exit.ok : Exit.error;
+  return _withKeeper(store, addrOverride, (client, k) async {
+    stdout.writeln(
+      '${todo.length} entries to cover. Approve each on ${k.name} '
+      '(the phone keeps the key; only a wrap for the phrase comes back).',
+    );
+    for (final e in todo) {
+      final blob = store.readBlob(e.id);
+      final (_, n) = parseBlobHeader(blob);
+      final r = await _patient(
+        () => client.request(
+          Op.addRecovery,
+          {'entry_id': e.id},
+          body: Uint8List.sublistView(blob, 0, n),
+          onMatchCode: (code) =>
+              waitingFor('Approve "${e.label}" on ${k.name}', code),
+        ),
+      );
+      store.updateEntry(e.withRecoveryWrap(r.body));
+      stdout.writeln('  covered: ${e.label}');
+    }
+    stdout.writeln('Done. Run `rps backup <file>` to save the new state.');
+    return Exit.ok;
+  });
+}
+
+Future<int> _restore(HostStore store, _Net addrOverride) async {
+  final entries = store.index;
+  if (entries.isEmpty) {
+    throw _Usage(
+      'no entries here; on a new computer `rps restore-backup` first',
+    );
+  }
+  return _withKeeper(store, addrOverride, (client, k) async {
+    final ping = await client.request(Op.ping, {});
+    if (ping.json['restoring'] != true) {
+      throw _Fail(
+        '${k.name} is not restoring. On the new phone choose "Restore with '
+        'recovery phrase" and type the 24 words, then run this again.',
+      );
+    }
+    stdout.writeln(
+      'Moving ${entries.length} entries onto ${k.name}. Approve each there.',
+    );
+    var moved = 0;
+    final skipped = <String>[];
+    for (final e in entries) {
+      final wrap = store.recoveryWrapOf(e);
+      if (wrap == null) {
+        skipped.add('${e.label} (not covered by the recovery phrase)');
+        continue;
+      }
+      try {
+        await client.request(
+          Op.restore,
+          {
+            'entry_id': e.id,
+            'label': e.label,
+            'type': typeToWire(e.type),
+            if (e.release == Release.phoneOnly) 'release': 'phone_only',
+          },
+          body: wrap,
+          onMatchCode: (code) =>
+              waitingFor('Approve "${e.label}" on ${k.name}', code),
+        );
+        moved++;
+        stdout.writeln('  restored: ${e.label}');
+      } on RpsError catch (err) {
+        if (err.message == 'exists') {
+          stdout.writeln('  already there: ${e.label}');
+        } else if (err.code == ErrorCode.mismatch) {
+          skipped.add('${e.label} (wrapped to a different recovery phrase)');
+        } else {
+          rethrow;
+        }
+      }
+    }
+    stdout.writeln('Restored $moved of ${entries.length}.');
+    for (final s in skipped) {
+      stdout.writeln('  not restored: $s');
+    }
+    if (skipped.isEmpty) {
+      stdout.writeln('Tap Finish on the phone.');
+    }
+    return skipped.isEmpty ? Exit.ok : Exit.error;
+  });
 }

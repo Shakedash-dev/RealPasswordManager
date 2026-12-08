@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:rps_core/io.dart';
 import 'package:rps_core/rps_core.dart';
+import 'package:rps_host/src/store.dart';
 import 'package:test/test.dart';
 
 class _Ui implements KeeperUi {
@@ -41,6 +42,7 @@ void main() {
   late SoftwareVault vault;
   late _Ui ui;
   late String home;
+  late RecoveryPhrase phrase;
   var approve = true;
 
   setUpAll(() async {
@@ -67,6 +69,9 @@ void main() {
       vault: vault,
       ui: ui,
     );
+    // Onboarding on the phone: phrase made and written down.
+    phrase = RecoveryPhrase.generate();
+    await keeper.setRecoveryKey((await phrase.keyPair()).pk);
     relayServer = await FakeNtfyServer.start();
     keeperRelay = NtfyRelay(relayServer.url);
     listener = RelayKeeperListener(keeperRelay, keeper);
@@ -81,6 +86,28 @@ void main() {
 
   /// The phone going away (app killed / offline).
   Future<void> keeperDown() => listener.stop();
+
+  /// The phone is lost: a new phone (new keys, empty registry) on the same
+  /// relay. [restoreFrom]: the user typed that phrase at its first start.
+  Future<void> newPhone({RecoveryPhrase? restoreFrom}) async {
+    await listener.stop();
+    ui = _Ui();
+    vault = SoftwareVault(approve: (_) async => approve);
+    keeper = Keeper(
+      name: 'Pixel 2',
+      staticKey: await NoiseKeyPair.generate(),
+      vault: vault,
+      ui: ui,
+    );
+    if (restoreFrom != null) {
+      final typed = await RecoveryPhrase.parse(
+        (await restoreFrom.words()).join(' '),
+      );
+      await keeper.beginRestore(await typed.keyPair());
+    }
+    listener = RelayKeeperListener(keeperRelay, keeper);
+    await listener.start();
+  }
 
   Future<ProcessResult> rps(
     List<String> args, {
@@ -433,47 +460,168 @@ void main() {
     expect(vault.prompts.last.label, 'Bank');
   });
 
+  test('lost computer: backup, new computer, pair, everything opens', () async {
+    await pair();
+    await rps(['add', 'GitHub', '--stdin'], stdinText: 'gh-pw');
+    var r = await rps([
+      'add',
+      'Wallet',
+      '--stdin',
+      '--phone-only',
+    ], stdinText: 'abandon art');
+    expect(r.stderr, contains('Not in a backup yet'));
+    final bak = '${tmp.path}/bak-${DateTime.now().microsecondsSinceEpoch}';
+    r = await rps(['backup', bak]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(out(r), contains('Wrote 2 entries'));
+    expect(_mode(bak), '600');
+    final text = File(bak).readAsStringSync();
+    expect(text, isNot(contains('gh-pw')));
+    expect(text, isNot(contains('abandon')));
+    final hostKey =
+        (jsonDecode(File('$home/host.json').readAsStringSync()) as Map)['priv']
+            as String;
+    expect(text, isNot(contains(hostKey)), reason: 'no computer identity');
+    expect((await rps(['backup', bak])).exitCode, 64, reason: 'no overwrite');
+
+    // Computer smashed. New computer, the backup copied onto it.
+    final home2 = (await tmp.createTemp('home2')).path;
+    r = await rps(['restore-backup', bak], rpsHome: home2);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(out(r), contains('Restored 2 entries'));
+    r = await rps(['get', 'GitHub', '--stdout'], rpsHome: home2);
+    expect(r.exitCode, 4, reason: 'not paired yet: the backup cannot talk');
+    await pair(rpsHome: home2);
+    r = await rps(['get', 'GitHub', '--stdout'], rpsHome: home2);
+    expect(out(r), 'gh-pw');
+    r = await rps(['show', 'Wallet'], rpsHome: home2);
+    expect(ui.shown.last, 'abandon art');
+    // Only into an empty store.
+    expect((await rps(['restore-backup', bak], rpsHome: home2)).exitCode, 1);
+  });
+
   test(
-    'recover: offline key decrypts wrapped entries without the phone',
+    'lost phone: phrase on a new phone, rps restore, everything opens',
     () async {
       await pair();
-      await rps(['add', 'before', '--stdin'], stdinText: 'not-wrapped');
-      final rk = await HpkeKeyPair.generate();
-      await keeper.setRecoveryKey(rk.pk);
-      expect(out(await rps(['ping'])), contains('Recovery key: on'));
-      await rps(['add', 'Bank/Main', '--stdin'], stdinText: 'bank-pw');
+      await rps(['add', 'GitHub', '--stdin'], stdinText: 'gh-pw');
+      await rps([
+        'add',
+        'AWS',
+        '-t',
+        'totp',
+        '--stdin',
+      ], stdinText: 'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
+      await rps([
+        'add',
+        'Wallet',
+        '--stdin',
+        '--phone-only',
+      ], stdinText: 'abandon art');
       await rps(
         ['add', 'img', '-t', 'file', '--stdin'],
-        stdinBytes: [0, 1, 2, 255],
+        stdinBytes: [0, 1, 255],
       );
-      await keeperDown(); // phone gone
-      final keyFile = File('${tmp.path}/rk.txt')
-        ..writeAsStringSync(await encodeRecoveryKey(rk.sk));
-      final outDir =
-          '${tmp.path}/recovered-${DateTime.now().microsecondsSinceEpoch}';
-      final r = await rps([
-        'recover',
-        '--key-file',
-        keyFile.path,
-        '--out',
-        outDir,
+
+      // A new phone that was NOT restored cannot take the entries.
+      await newPhone();
+      await pair();
+      var r = await rps(['restore']);
+      expect(r.exitCode, 1);
+      expect(r.stderr, contains('not restoring'));
+
+      await newPhone(restoreFrom: phrase);
+      await pair();
+      expect(out(await rps(['ping'])), contains('waiting for `rps restore`'));
+      r = await rps(['restore']);
+      expect(r.exitCode, 0, reason: '${out(r)}${r.stderr}');
+      expect(out(r), contains('Restored 4 of 4'));
+      expect(vault.prompts.map((p) => p.label), [
+        'GitHub',
+        'AWS',
+        'Wallet (phone only)',
+        'img',
       ]);
-      expect(r.exitCode, 1, reason: 'one entry predates the recovery key');
-      expect(out(r), contains('Recovered 2 of 3'));
-      expect(out(r), contains('not recovered: before'));
-      expect(File('$outDir/Bank_Main.txt').readAsStringSync(), 'bank-pw');
-      expect(File('$outDir/img.bin').readAsBytesSync(), [0, 1, 2, 255]);
-      expect(_mode('$outDir/Bank_Main.txt'), '600');
-      expect(_mode(outDir), '700');
-      // Wrong key / typo.
-      final bad = await rps([
-        'recover',
-        '--out',
-        '${outDir}x',
-      ], stdinText: 'AAAA-BBBB');
-      expect(bad.exitCode, 64);
+      keeper.endRestore();
+      r = await rps(['get', 'GitHub', '--stdout']);
+      expect(out(r), 'gh-pw');
+      r = await rps(['get', 'img', '--stdout']);
+      expect(r.stdout, [0, 1, 255]);
+      r = await rps(['totp', 'AWS']);
+      expect(out(r), matches(RegExp(r'\d{6}')));
+      await rps(['show', 'Wallet']);
+      expect(ui.shown.last, 'abandon art');
+      // Running it again is harmless.
+      keeper.endRestore();
     },
   );
+
+  test(
+    'entries made before the phrase: flagged, covered, then restorable',
+    () async {
+      await pair();
+      // An entry from before the phrase existed: no recovery wrap anywhere.
+      final rec = EntryRecord(
+        id: Uint8List.fromList(List.generate(16, (i) => 7 * i)),
+        label: 'Legacy',
+        type: SecretType.password,
+        policy: Policy.defaultFor(SecretType.password),
+        created: DateTime.utc(2026),
+        createdBy: keeper.state.hosts.keys.single,
+      );
+      await vault.createKey(rec.alias, AuthLevel.biometric);
+      final dek = Uint8List.fromList(List.generate(32, (i) => i));
+      final wrapped = await vault.seal(
+        rec.alias,
+        dek,
+        BlobHeader.wrapAad(rec.id),
+        const Prompt(action: PromptAction.create, label: 'x', hostName: 'h'),
+      );
+      keeper.state.entries[rec.idHex] = rec;
+      HostStore(Directory(home)).addEntry(
+        IndexEntry(
+          id: rec.idHex,
+          label: 'Legacy',
+          type: SecretType.password,
+          created: DateTime.utc(2026),
+        ),
+        await sealBlob(
+          entryId: rec.id,
+          type: SecretType.password,
+          wrappedDek: wrapped,
+          dek: dek,
+          plaintext: Uint8List.fromList(utf8.encode('old-pw')),
+        ),
+      );
+      expect(out(await rps(['ls'])), contains('NO RECOVERY'));
+      final bak = '${tmp.path}/b-${DateTime.now().microsecondsSinceEpoch}';
+      expect(out(await rps(['backup', bak])), contains('Not covered'));
+      var r = await rps(['add-recovery']);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(out(r), contains('covered: Legacy'));
+      expect(vault.prompts.last.action, PromptAction.addRecovery);
+      expect(out(await rps(['ls'])), isNot(contains('NO RECOVERY')));
+      expect(
+        out(await rps(['add-recovery'])),
+        contains('Every entry is covered'),
+      );
+
+      await newPhone(restoreFrom: phrase);
+      await pair();
+      r = await rps(['restore']);
+      expect(out(r), contains('Restored 1 of 1'));
+      expect(out(await rps(['get', 'Legacy', '--stdout'])), 'old-pw');
+    },
+  );
+
+  test('a phone without a recovery phrase refuses new entries', () async {
+    await newPhone();
+    await pair();
+    final r = await rps(['add', 'X', '--stdin'], stdinText: 'x');
+    expect(r.exitCode, 1);
+    expect(r.stderr, contains('set up the recovery phrase on the phone'));
+    expect(out(await rps(['ping'])), contains('not set up yet'));
+  });
 
   test('usage errors', () async {
     expect((await rps([])).exitCode, 64);

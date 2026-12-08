@@ -1,5 +1,5 @@
 name: rps_host
-description: RPS host CLI. Stores ciphertext only; secrets are decrypted on the keeper (phone).
+description: RPS host CLI. Encrypts and decrypts here; each secret's key is held by the phone.
 version: 0.1.0
 publish_to: none
 

@@ -21,6 +21,11 @@ class IndexEntry {
   final DateTime created;
   final Release release;
 
+  /// HPKE(recovery_pub, DEK) for an entry made before the phone had a
+  /// recovery phrase (`rps add-recovery`). Newer blobs carry it in their
+  /// header instead.
+  final Uint8List? recoveryWrap;
+
   IndexEntry({
     required this.id,
     required this.label,
@@ -29,7 +34,19 @@ class IndexEntry {
     this.url,
     required this.created,
     this.release = Release.host,
+    this.recoveryWrap,
   });
+
+  IndexEntry withRecoveryWrap(Uint8List w) => IndexEntry(
+    id: id,
+    label: label,
+    type: type,
+    tags: tags,
+    url: url,
+    created: created,
+    release: release,
+    recoveryWrap: w,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -39,6 +56,7 @@ class IndexEntry {
     'url': ?url,
     'created': created.toUtc().toIso8601String(),
     'release': releaseToWire(release),
+    if (recoveryWrap != null) 'recovery_wrap': base64Encode(recoveryWrap!),
   };
 
   static IndexEntry fromJson(Map<String, dynamic> j) => IndexEntry(
@@ -51,6 +69,9 @@ class IndexEntry {
     release: j['release'] == null
         ? Release.host
         : releaseFromWire(j['release']),
+    recoveryWrap: j['recovery_wrap'] == null
+        ? null
+        : base64Decode(j['recovery_wrap'] as String),
   );
 }
 
@@ -202,10 +223,112 @@ class HostStore {
     ];
   }
 
-  void _saveIndex(List<IndexEntry> entries) => _writeJson(_indexFile, {
-    'v': 1,
-    'entries': [for (final e in entries) e.toJson()],
-  });
+  /// When entries last changed, and when the last backup was written.
+  DateTime? get changedAt => _time('changed');
+  DateTime? get backedUpAt => _time('backed_up');
+  DateTime? _time(String k) {
+    final v = _readJson(_indexFile)?[k];
+    return v is String ? DateTime.parse(v) : null;
+  }
+
+  /// True when there are entries no backup holds yet.
+  bool get backupStale {
+    final c = changedAt, b = backedUpAt;
+    return index.isNotEmpty && (b == null || (c != null && c.isAfter(b)));
+  }
+
+  void _saveIndex(List<IndexEntry> entries, {bool changed = true}) {
+    final old = _readJson(_indexFile);
+    _writeJson(_indexFile, {
+      'v': 1,
+      'changed': changed
+          ? DateTime.now().toUtc().toIso8601String()
+          : old?['changed'],
+      'backed_up': old?['backed_up'],
+      'entries': [for (final e in entries) e.toJson()],
+    });
+  }
+
+  void updateEntry(IndexEntry e) =>
+      _saveIndex([for (final x in index) x.id == e.id ? e : x]);
+
+  /// The entry's recovery wrap: from the blob header, else the index.
+  Uint8List? recoveryWrapOf(IndexEntry e) {
+    final f = _blobFile(e.id);
+    if (!f.existsSync()) return e.recoveryWrap;
+    try {
+      final (h, _) = parseBlobHeader(f.readAsBytesSync());
+      return h.recoveryWrap ?? e.recoveryWrap;
+    } on BlobFormatException {
+      return e.recoveryWrap;
+    }
+  }
+
+  /// Writes every entry (index + blobs) to one file, 0600. Not included:
+  /// this computer's key (host.json) and the pairing (keeper.json), so the
+  /// file alone cannot talk to the phone; a new computer pairs afresh.
+  /// Everything secret in it is encrypted; labels, types, URLs and tags
+  /// are readable.
+  int writeBackup(File out) {
+    final entries = index;
+    final j = {
+      'rps_backup': 1,
+      'created': DateTime.now().toUtc().toIso8601String(),
+      'entries': [
+        for (final e in entries)
+          {...e.toJson(), 'blob': base64Encode(readBlob(e.id))},
+      ],
+    };
+    final tmp = File('${out.path}.tmp$pid');
+    tmp.writeAsBytesSync(const [], flush: true);
+    _chmod(tmp.path, '600');
+    tmp.writeAsStringSync(jsonEncode(j), flush: true);
+    tmp.renameSync(out.path);
+    final old = _readJson(_indexFile) ?? {'v': 1, 'entries': []};
+    _writeJson(_indexFile, {
+      ...old,
+      'backed_up': DateTime.now().toUtc().toIso8601String(),
+    });
+    return entries.length;
+  }
+
+  /// Loads a backup into an EMPTY store (a new or wiped computer).
+  int restoreBackup(File f) {
+    if (index.isNotEmpty) {
+      throw StoreException(
+        'this computer already has entries; restore a backup only into an '
+        'empty store (RPS_HOME)',
+      );
+    }
+    final Map<String, dynamic> j;
+    try {
+      j = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+    } catch (_) {
+      throw StoreException('${f.path} is not an RPS backup');
+    }
+    if (j['rps_backup'] != 1 || j['entries'] is! List) {
+      throw StoreException('${f.path} is not an RPS backup');
+    }
+    final entries = <IndexEntry>[];
+    for (final raw in (j['entries'] as List).cast<Map>()) {
+      final m = raw.cast<String, dynamic>();
+      final e = IndexEntry.fromJson(m);
+      final blob = base64Decode(m['blob'] as String);
+      final (h, _) = parseBlobHeader(blob);
+      if (hexEncode(h.entryId) != e.id || h.type != e.type) {
+        throw StoreException(
+          'backup entry "${e.label}" does not match its blob',
+        );
+      }
+      _writeSecure(_blobFile(e.id), blob);
+      entries.add(e);
+    }
+    _saveIndex(entries);
+    // What was just restored is, by definition, in a backup.
+    final cur = _readJson(_indexFile)!;
+    _writeJson(_indexFile, {...cur, 'backed_up': cur['changed']});
+    return entries.length;
+  }
 
   File _blobFile(String id) {
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {
