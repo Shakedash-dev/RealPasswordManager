@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:rpm_core/rpm_core.dart';
@@ -117,26 +118,35 @@ class KeeperInfo {
 }
 
 /// `$RPM_HOME` (default `~/.local/share/rpm`):
-///   host.json    host Noise static key + name   (0600)
+///   host.json    name + host Noise static key, or where the keyring holds it (0600)
+///   session.json last session token from the phone (clone detection)
 ///   keeper.json  paired keeper pub + relay topics (0600)
 ///   index.json   labels/types/urls, no secrets   (0600)
 ///   `blobs/<id>.rpmblob`                          (0600)
 class HostStore {
   final Directory dir;
-  HostStore(this.dir);
 
+  /// Where the host private key lives when the OS offers a keyring; null =
+  /// in host.json.
+  final KeyStash? stash;
+  HostStore(this.dir, {this.stash});
+
+  /// RPM_KEYRING=0 keeps the key in host.json even if a keyring exists.
   static HostStore fromEnv(Map<String, String> env) {
+    final stash = env['RPM_KEYRING'] == '0' ? null : KeyStash.detect();
     final h = env['RPM_HOME'];
-    if (h != null && h.isNotEmpty) return HostStore(Directory(h));
+    if (h != null && h.isNotEmpty) {
+      return HostStore(Directory(h), stash: stash);
+    }
     final xdg = env['XDG_DATA_HOME'];
     final home = env['HOME'] ?? env['USERPROFILE'];
     if (xdg != null && xdg.isNotEmpty) {
-      return HostStore(Directory('$xdg/rpm'));
+      return HostStore(Directory('$xdg/rpm'), stash: stash);
     }
     if (home == null) {
       throw StoreException('cannot find home directory; set RPM_HOME');
     }
-    return HostStore(Directory('$home/.local/share/rpm'));
+    return HostStore(Directory('$home/.local/share/rpm'), stash: stash);
   }
 
   File get _hostFile => File('${dir.path}/host.json');
@@ -186,24 +196,77 @@ class HostStore {
     utf8.encode(const JsonEncoder.withIndent('  ').convert(j)),
   );
 
-  /// Loads or creates the host identity.
+  (NoiseKeyPair, String)? _identity;
+
+  /// Loads or creates the host identity. With a keyring ([stash]) the
+  /// private key is kept there and host.json only names it, so a copy of
+  /// this folder holds no key. An older host.json with the key inside is
+  /// moved into the keyring the first time it is read.
   Future<(NoiseKeyPair, String)> hostIdentity({String? defaultName}) async {
+    final cached = _identity;
+    if (cached != null) return cached;
     final j = _readJson(_hostFile);
     if (j != null) {
-      return (
-        await NoiseKeyPair.fromPrivate(hexDecode(j['priv'] as String)),
-        j['name'] as String,
-      );
+      final name = j['name'] as String;
+      final priv = j['priv'];
+      if (priv is String) {
+        final kp = await NoiseKeyPair.fromPrivate(hexDecode(priv));
+        await _saveIdentity(kp, name); // into the keyring, if there is one
+        return _identity = (kp, name);
+      }
+      final id = j['key_id'] as String?;
+      final st = stash;
+      if (id == null || st == null || j['keyring'] != st.name) {
+        throw StoreException(
+          'this computer\'s key is in the ${j['keyring'] ?? 'OS'} keyring, '
+          'which is not available here',
+        );
+      }
+      final hex = await st.load(id);
+      if (hex == null) {
+        throw StoreException(
+          'could not read this computer\'s key from the ${st.name} keyring. '
+          'Is it unlocked? (Logging in normally unlocks it.)',
+        );
+      }
+      return _identity = (await NoiseKeyPair.fromPrivate(hexDecode(hex)), name);
     }
     final kp = await NoiseKeyPair.generate();
     final name = defaultName ?? Platform.localHostname;
+    await _saveIdentity(kp, name);
+    return _identity = (kp, name);
+  }
+
+  /// Where the private key is kept: `keyring:<name>` or `file`.
+  String get keyLocation {
+    final j = _readJson(_hostFile);
+    final k = j?['keyring'];
+    return k is String ? 'keyring:$k' : 'file';
+  }
+
+  Future<void> _saveIdentity(NoiseKeyPair kp, String name) async {
+    final st = stash;
+    if (st != null) {
+      final old = _readJson(_hostFile)?['key_id'];
+      final id = old is String ? old : hexEncode(_randomBytes(12));
+      if (await st.save(id, hexEncode(kp.priv))) {
+        _writeJson(_hostFile, {
+          'v': 2,
+          'keyring': st.name,
+          'key_id': id,
+          'name': name,
+        });
+        return;
+      }
+    }
     _writeJson(_hostFile, {'v': 1, 'priv': hexEncode(kp.priv), 'name': name});
-    return (kp, name);
   }
 
   Future<void> setHostName(String name) async {
     final (kp, _) = await hostIdentity();
-    _writeJson(_hostFile, {'v': 1, 'priv': hexEncode(kp.priv), 'name': name});
+    final j = _readJson(_hostFile)!;
+    _writeJson(_hostFile, {...j, 'name': name});
+    _identity = (kp, name);
   }
 
   KeeperInfo? get keeper {
@@ -390,4 +453,76 @@ class _StoreTokens implements SessionTokens {
   @override
   Future<void> write(String token) async =>
       s._writeJson(s._sessionFile, {'v': 1, 'token': token});
+}
+
+Uint8List _randomBytes(int n) {
+  final r = Random.secure();
+  return Uint8List.fromList(List.generate(n, (_) => r.nextInt(256)));
+}
+
+/// An OS keyring for the host private key.
+abstract class KeyStash {
+  String get name;
+  Future<bool> save(String id, String secret);
+  Future<String?> load(String id);
+
+  /// The Secret Service (GNOME Keyring, KWallet) through `secret-tool`,
+  /// when installed. Nothing on other systems yet.
+  static KeyStash? detect() {
+    if (!Platform.isLinux) return null;
+    try {
+      // No arguments: prints usage, exit 2. Missing: ProcessException.
+      Process.runSync('secret-tool', const []);
+      return SecretToolStash();
+    } on ProcessException {
+      return null;
+    }
+  }
+}
+
+/// Linux Secret Service via `secret-tool` (package libsecret-tools). The
+/// secret goes over stdin, never on the command line.
+class SecretToolStash implements KeyStash {
+  final String exe;
+  SecretToolStash({this.exe = 'secret-tool'});
+
+  @override
+  String get name => 'secret-service';
+
+  List<String> _attrs(String id) => ['app', 'rpm', 'key', id];
+
+  @override
+  Future<bool> save(String id, String secret) async {
+    try {
+      final p = await Process.start(exe, [
+        'store',
+        '--label=RPM computer key',
+        ..._attrs(id),
+      ]);
+      p.stdin.write(secret);
+      await p.stdin.close();
+      final out = p.stdout.drain<void>();
+      final err = p.stderr.drain<void>();
+      final code = await p.exitCode.timeout(const Duration(seconds: 20));
+      await out;
+      await err;
+      return code == 0 && await load(id) == secret;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<String?> load(String id) async {
+    try {
+      final r = await Process.run(exe, [
+        'lookup',
+        ..._attrs(id),
+      ]).timeout(const Duration(seconds: 20));
+      final v = (r.stdout as String).trim();
+      return r.exitCode == 0 && v.isNotEmpty ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
 }
