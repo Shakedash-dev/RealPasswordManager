@@ -49,8 +49,17 @@ class FakePlatform implements KeeperPlatform {
 
   @override
   Future<bool> requestNotificationPermission() async => true;
+  bool batteryExempt = true;
+  bool fullScreen = true;
+  final settingsOpened = <String>[];
   @override
-  Future<bool> isIgnoringBatteryOptimizations() async => true;
+  Future<bool> isIgnoringBatteryOptimizations() async => batteryExempt;
   @override
-  Future<void> requestIgnoreBatteryOptimizations() async {}
+  Future<void> requestIgnoreBatteryOptimizations() async =>
+      settingsOpened.add('battery');
+  @override
+  Future<bool> canUseFullScreenIntent() async => fullScreen;
+  @override
+  Future<void> requestFullScreenIntent() async =>
+      settingsOpened.add('full_screen');
 }

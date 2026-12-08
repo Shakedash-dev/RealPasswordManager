@@ -34,4 +34,8 @@ abstract interface class KeeperPlatform {
   Future<bool> requestNotificationPermission();
   Future<bool> isIgnoringBatteryOptimizations();
   Future<void> requestIgnoreBatteryOptimizations();
+
+  /// Android 14+: may this app wake the screen with a full-screen request?
+  Future<bool> canUseFullScreenIntent();
+  Future<void> requestFullScreenIntent();
 }

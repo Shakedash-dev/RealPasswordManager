@@ -38,9 +38,11 @@ class KeeperService : Service() {
             )
         }
 
-        private fun openApp(ctx: Context): PendingIntent = PendingIntent.getActivity(
-            ctx, 0,
-            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        private fun openApp(ctx: Context, request: Boolean = false): PendingIntent = PendingIntent.getActivity(
+            ctx, if (request) 1 else 0,
+            Intent(ctx, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_REQUEST, request),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
@@ -54,8 +56,8 @@ class KeeperService : Service() {
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .setContentIntent(openApp(ctx))
-                .setFullScreenIntent(openApp(ctx), true)
+                .setContentIntent(openApp(ctx, true))
+                .setFullScreenIntent(openApp(ctx, true), true)
                 .setAutoCancel(true)
                 .setTimeoutAfter(60_000)
                 .build()

@@ -22,6 +22,7 @@ Future<void> main() async {
   );
   runApp(KeeperApp(controller: controller, vault: vault));
   await platform.requestNotificationPermission().catchError((_) => false);
+  controller.watchLifecycle();
   await controller.init().catchError((_) {});
 }
 

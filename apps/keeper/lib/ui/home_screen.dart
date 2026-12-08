@@ -120,6 +120,10 @@ class HomeScreen extends StatelessWidget {
                     SliverToBoxAdapter(
                       child: RestoreBanner(controller: controller),
                     ),
+                  if (!controller.screenOffReady)
+                    SliverToBoxAdapter(
+                      child: _ScreenOffCard(controller: controller),
+                    ),
                   SliverToBoxAdapter(
                     child: _Section('Secrets', entries.length),
                   ),
@@ -498,6 +502,64 @@ class _TypeBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
       ),
       child: Icon(typeIcon(type), size: 20, color: cs.onPrimaryContainer),
+    );
+  }
+}
+
+/// What the phone needs to answer while its screen is off.
+class _ScreenOffCard extends StatelessWidget {
+  final KeeperController controller;
+  const _ScreenOffCard({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    Widget item(String key, String text, VoidCallback fix) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              text,
+              style: t.bodyMedium?.copyWith(color: cs.onTertiaryContainer),
+            ),
+          ),
+          TextButton(key: Key(key), onPressed: fix, child: const Text('Allow')),
+        ],
+      ),
+    );
+    return Container(
+      key: const Key('screen-off-setup'),
+      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
+      decoration: BoxDecoration(
+        color: cs.tertiaryContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Answer requests with the screen off',
+            style: t.titleSmall?.copyWith(color: cs.onTertiaryContainer),
+          ),
+          if (!controller.batteryExempt)
+            item(
+              'fix-battery',
+              'Let RPM run in the background. Otherwise Android cuts its '
+                  'connection when the screen is off.',
+              controller.fixBattery,
+            ),
+          if (!controller.fullScreenAllowed)
+            item(
+              'fix-full-screen',
+              'Let RPM turn the screen on for a request. Otherwise it is only '
+                  'a silent notification.',
+              controller.fixFullScreen,
+            ),
+        ],
+      ),
     );
   }
 }

@@ -206,6 +206,46 @@ void main() {
     await t.runAsync(() => c.stop());
   });
 
+  testWidgets('screen-off setup card: shown until both are allowed', (t) async {
+    late KeeperController c;
+    final plat = FakePlatform(Directory.systemTemp.createTempSync('so').path)
+      ..batteryExempt = false
+      ..fullScreen = false;
+    await t.runAsync(() async {
+      c = KeeperController(
+        platform: plat,
+        vault: SoftwareVault(),
+        ui: _Ui(),
+        relayFactory: (_) => MemoryRelay(),
+      );
+      await c.init();
+      await c.confirmPhrase(c.newPhrase());
+      await c.checkBackground();
+    });
+    t.view.physicalSize = _size * 2;
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: Rpm.theme(Brightness.light),
+        home: HomeScreen(controller: c, activePrompt: ValueNotifier(null)),
+      ),
+    );
+    await t.pump();
+    expect(find.byKey(const Key('screen-off-setup')), findsOneWidget);
+    await t.tap(find.byKey(const Key('fix-battery')));
+    await t.tap(find.byKey(const Key('fix-full-screen')));
+    expect(plat.settingsOpened, ['battery', 'full_screen']);
+    // Back from Settings with both granted.
+    plat
+      ..batteryExempt = true
+      ..fullScreen = true;
+    await t.runAsync(c.checkBackground);
+    await t.pump();
+    expect(find.byKey(const Key('screen-off-setup')), findsNothing);
+    await t.runAsync(() => c.stop());
+  });
+
   // Camera stand-in: a button that "reads" whatever QR is in [qr].
   ScannerBuilder fakeScanner(ValueNotifier<String?> qr) =>
       (context, onCode) => Container(

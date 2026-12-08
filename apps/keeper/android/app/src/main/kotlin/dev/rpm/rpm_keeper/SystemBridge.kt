@@ -74,6 +74,23 @@ class SystemBridge(private val ctx: Context) : MethodChannel.MethodCallHandler {
                 "isIgnoringBatteryOptimizations" -> result.success(
                     ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName),
                 )
+                // Android 14+: full-screen intents need the user's OK unless
+                // the app is a phone or alarm app. Without it, a request is a
+                // heads-up notification that does not wake a dark screen.
+                "canUseFullScreenIntent" -> result.success(
+                    Build.VERSION.SDK_INT < 34 ||
+                        ctx.getSystemService(NotificationManager::class.java).canUseFullScreenIntent(),
+                )
+                "requestFullScreenIntent" -> {
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        ctx.startActivity(
+                            Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+                                .setData(Uri.parse("package:${ctx.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                    result.success(null)
+                }
                 "requestIgnoreBatteryOptimizations" -> {
                     @SuppressLint("BatteryLife")
                     val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
@@ -123,7 +140,12 @@ class SystemBridge(private val ctx: Context) : MethodChannel.MethodCallHandler {
      * intents; otherwise it is a heads-up notification the user must tap.
      */
     private fun bringToFront(title: String, subtitle: String, timeoutMs: Long, result: MethodChannel.Result) {
-        if (ActivityTracker.resumed != null) return result.success(true)
+        val km = ctx.getSystemService(android.app.KeyguardManager::class.java)
+        if (ActivityTracker.resumed != null && !km.isKeyguardLocked) return result.success(true)
+        // Keep the CPU up while the request waits for the user (screen off).
+        val wake = ctx.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rpm:request")
+            .apply { setReferenceCounted(false); acquire(timeoutMs + 5_000) }
         var done = false
         lateinit var waiter: (FragmentActivity) -> Unit
         val timeout = Runnable {
@@ -131,6 +153,7 @@ class SystemBridge(private val ctx: Context) : MethodChannel.MethodCallHandler {
             done = true
             ActivityTracker.cancel(waiter)
             KeeperService.clearRequest(ctx)
+            wake.release()
             result.success(false)
         }
         waiter = { _ ->
@@ -138,6 +161,7 @@ class SystemBridge(private val ctx: Context) : MethodChannel.MethodCallHandler {
                 done = true
                 main.removeCallbacks(timeout)
                 KeeperService.clearRequest(ctx)
+                wake.release()
                 result.success(true)
             }
         }

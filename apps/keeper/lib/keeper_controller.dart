@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:rpm_core/io.dart';
 import 'package:rpm_core/rpm_core.dart';
 
@@ -65,7 +66,35 @@ class KeeperController extends ChangeNotifier {
   File get _auditFile => File('$_dir/audit.jsonl');
   File get _relayFile => File('$_dir/relay.txt');
 
+  /// What answering with the screen off needs (Android): no battery
+  /// optimization (Doze cuts the network and kills the service otherwise)
+  /// and, on Android 14+, permission to wake the screen.
+  bool batteryExempt = true;
+  bool fullScreenAllowed = true;
+  bool get screenOffReady => batteryExempt && fullScreenAllowed;
+  AppLifecycleListener? _life;
+
+  /// Re-reads both settings (after returning from the Settings app).
+  Future<void> checkBackground() async {
+    try {
+      batteryExempt = await platform.isIgnoringBatteryOptimizations();
+      fullScreenAllowed = await platform.canUseFullScreenIntent();
+    } catch (_) {
+      return;
+    }
+    notifyListeners();
+  }
+
+  Future<void> fixBattery() => platform.requestIgnoreBatteryOptimizations();
+  Future<void> fixFullScreen() => platform.requestFullScreenIntent();
+
+  /// Re-checks the screen-off settings whenever the app comes back to the
+  /// front (the user may have just changed them). Needs the Flutter binding.
+  void watchLifecycle() =>
+      _life ??= AppLifecycleListener(onResume: checkBackground);
+
   Future<void> init() async {
+    unawaited(checkBackground());
     try {
       _dir = await platform.filesDir();
       final staticKey = await _loadOrCreateKey();

@@ -170,4 +170,12 @@ class AndroidKeeperPlatform implements KeeperPlatform {
   @override
   Future<void> requestIgnoreBatteryOptimizations() =>
       _system.invokeMethod('requestIgnoreBatteryOptimizations');
+
+  @override
+  Future<bool> canUseFullScreenIntent() async =>
+      (await _system.invokeMethod<bool>('canUseFullScreenIntent')) ?? true;
+
+  @override
+  Future<void> requestFullScreenIntent() =>
+      _system.invokeMethod('requestFullScreenIntent');
 }

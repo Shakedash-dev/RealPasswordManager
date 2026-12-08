@@ -2,6 +2,7 @@ package dev.rpm.rpm_keeper
 
 import android.app.Activity
 import android.app.Application
+import android.app.KeyguardManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -33,7 +34,11 @@ class RpmApplication : Application() {
     }
 }
 
-/** Tracks the resumed activity; BiometricPrompt needs a foreground FragmentActivity. */
+/**
+ * Tracks the resumed activity; BiometricPrompt needs a foreground
+ * FragmentActivity. Waiters run only once the device is also unlocked: an
+ * activity resumed over the lock screen cannot use the entry keys.
+ */
 object ActivityTracker : Application.ActivityLifecycleCallbacks {
     @Volatile var resumed: FragmentActivity? = null
         private set
@@ -44,17 +49,27 @@ object ActivityTracker : Application.ActivityLifecycleCallbacks {
 
     /** Calls [cb] on the main thread once an activity is resumed (now if already). */
     fun whenResumed(cb: (FragmentActivity) -> Unit) {
-        val a = resumed
-        if (a != null) main.post { cb(a) } else synchronized(waiters) { waiters.add(cb) }
+        synchronized(waiters) { waiters.add(cb) }
+        main.post { recheck() }
     }
 
     fun cancel(cb: (FragmentActivity) -> Unit) = synchronized(waiters) { waiters.remove(cb) }
 
+    private fun locked(a: Activity) =
+        a.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
     override fun onActivityResumed(activity: Activity) {
         val fa = activity as? FragmentActivity ?: return
         resumed = fa
+        recheck()
+    }
+
+    /** Runs the waiters if an activity is resumed and the device unlocked. */
+    fun recheck() {
+        val fa = resumed ?: return
+        if (locked(fa)) return
         val pending = synchronized(waiters) { waiters.toList().also { waiters.clear() } }
-        pending.forEach { it(fa) }
+        pending.forEach { main.post { it(fa) } }
     }
 
     override fun onActivityPaused(activity: Activity) {
