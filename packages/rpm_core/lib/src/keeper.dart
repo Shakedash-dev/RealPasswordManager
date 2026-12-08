@@ -362,7 +362,15 @@ class Keeper {
   /// neither the current one nor one handed out since means a copy of the
   /// computer's files is in use: the host is blocked for good (both copies,
   /// since they are indistinguishable) and the user is told to re-pair.
-  Future<String> _ratchet(TrustedHost host, Object? presented) async {
+  ///
+  /// For an [early] request (first handshake message, which a recording
+  /// could replay) a bad token is not taken as a copy: the request is sent
+  /// back to be repeated in the session, where the check counts.
+  Future<String> _ratchet(
+    TrustedHost host,
+    Object? presented, {
+    bool early = false,
+  }) async {
     if (host.cloned) throw _clonedError(host);
     bool isIn(String? t) =>
         t != null && presented is String && _eqStr(t, presented);
@@ -374,6 +382,9 @@ class Keeper {
       // Paired before the ratchet existed, or never stored its first token:
       // start it now.
     } else if (!isIn(host.token)) {
+      if (early) {
+        throw RpmError(ErrorCode.earlyRefused, 'send it in the session');
+      }
       host.cloned = true;
       host.pending.clear();
       await _persist();
@@ -437,8 +448,8 @@ class Keeper {
     try {
       final ch = await _accept(conn);
       if (ch == null) return;
-      final (channel, host) = ch;
-      await _loop(channel, host);
+      final (channel, host, early) = ch;
+      await _loop(channel, host, early: early);
     } catch (_) {
       // Connection-level failure: drop silently. Nothing useful to tell an
       // unauthenticated or misbehaving peer.
@@ -447,7 +458,44 @@ class Keeper {
     }
   }
 
-  Future<(SecureChannel, TrustedHost)?> _accept(FramedConnection conn) async {
+  /// First handshake messages seen recently (their ephemeral key), so a
+  /// recorded one cannot replay its early request.
+  final _seenEarly = <String, DateTime>{};
+
+  /// How far an early request's timestamp may be from this phone's clock.
+  static const earlyWindow = Duration(minutes: 5);
+
+  /// The request carried in the first handshake message, if it may be
+  /// served: allowed op, fresh timestamp, not seen before. Otherwise an
+  /// error answer that makes the computer send it again normally.
+  RpmMessage? _earlyCheck(RpmMessage m, Uint8List msg1) {
+    final ts = m.json['ts'];
+    final t = now();
+    _seenEarly.removeWhere((_, at) => t.difference(at) > earlyWindow * 2);
+    final eph = hexEncode(msg1.sublist(0, 32));
+    final fresh =
+        ts is int &&
+        DateTime.fromMillisecondsSinceEpoch(
+              ts,
+              isUtc: true,
+            ).difference(t).abs() <=
+            earlyWindow;
+    final ok =
+        fresh &&
+        earlyOps.contains(m.json['op']) &&
+        !_seenEarly.containsKey(eph);
+    _seenEarly[eph] = t;
+    if (ok) return null;
+    return errorResponse(
+      m.json['id'],
+      ErrorCode.earlyRefused,
+      'send it in the session',
+    );
+  }
+
+  Future<(SecureChannel, TrustedHost, RpmMessage?)?> _accept(
+    FramedConnection conn,
+  ) async {
     final first = await conn.readFrame(timeout: handshakeTimeout);
     final mode = ConnectMode.fromWire(first[0]);
     final msg1 = Uint8List.sublistView(first, 1);
@@ -462,7 +510,17 @@ class Keeper {
         }
         final (m2, sess) = await r.respond();
         conn.writeFrame(m2);
-        return (SecureChannel(conn, sess), host);
+        final ch = SecureChannel(conn, sess);
+        RpmMessage? early;
+        if (r.payload1.isNotEmpty) {
+          early = RpmMessage.decode(r.payload1);
+          final refuse = _earlyCheck(early, msg1);
+          if (refuse != null) {
+            await ch.send(refuse.encode());
+            early = null;
+          }
+        }
+        return (ch, host, early);
       case ConnectMode.pair:
         final offer = activeOffer;
         if (offer == null) return null;
@@ -480,7 +538,7 @@ class Keeper {
     }
   }
 
-  Future<(SecureChannel, TrustedHost)?> _acceptPairing(
+  Future<(SecureChannel, TrustedHost, RpmMessage?)?> _acceptPairing(
     FramedConnection conn,
     Uint8List msg1,
     PairingOffer offer,
@@ -564,14 +622,20 @@ class Keeper {
         'next': first,
       }).encode(),
     );
-    return (ch, host);
+    return (ch, host, null);
   }
 
-  Future<void> _loop(SecureChannel ch, TrustedHost host) async {
+  Future<void> _loop(
+    SecureChannel ch,
+    TrustedHost host, {
+    RpmMessage? early,
+  }) async {
     var first = true;
     while (true) {
-      final raw = await ch.receive(timeout: idleTimeout);
-      final req = RpmMessage.decode(raw);
+      final fromEarly = early != null;
+      final req =
+          early ?? RpmMessage.decode(await ch.receive(timeout: idleTimeout));
+      early = null;
       // Host may have been revoked while connected.
       if (!state.hosts.containsKey(host.pubHex)) return;
       final id = req.json['id'];
@@ -580,9 +644,13 @@ class Keeper {
       if (first) {
         first = false;
         try {
-          next = await _ratchet(host, req.json['tok']);
+          next = await _ratchet(host, req.json['tok'], early: fromEarly);
         } on RpmError catch (e) {
           await ch.send(errorResponse(id, e.code, e.message).encode());
+          if (e.code == ErrorCode.earlyRefused) {
+            first = true; // the computer sends it again in the session
+            continue;
+          }
           return;
         }
       } else if (host.cloned) {

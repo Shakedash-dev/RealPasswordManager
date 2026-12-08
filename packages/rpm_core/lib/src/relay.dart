@@ -6,6 +6,7 @@ import 'package:cryptography/cryptography.dart';
 
 import 'framing.dart';
 import 'keeper.dart';
+import 'ntfy.dart' show RelayException;
 import 'pair_code.dart';
 
 /// Relay transport (ARCHITECTURE.md section 5, PROTOCOL.md "Relay transport").
@@ -37,6 +38,10 @@ abstract class RelaySubscription {
 abstract class Relay {
   Future<void> publish(String topic, String body);
   RelaySubscription subscribe(List<String> topics);
+
+  /// Opens the connection publishes will use (TCP + TLS) ahead of time, so
+  /// the first publish does not pay for it. Best effort.
+  Future<void> warm();
 }
 
 final _topicRe = RegExp(r'^rpm-[a-z2-7]{26}$');
@@ -199,8 +204,11 @@ class _Pipe {
     }
   }
 
+  /// Publishes run in parallel: the receiver puts chunks back in order by
+  /// sequence number, so waiting for one POST before the next would only add
+  /// a round trip per message.
   void _send(_Msg m) {
-    _sending = _sending.then((_) async {
+    final f = () async {
       if (_in.isClosed && !m.close) return;
       try {
         await relay.publish(outTopic, m.encode());
@@ -212,7 +220,9 @@ class _Pipe {
           await _in.close();
         }
       }
-    });
+    }();
+    final prev = _sending;
+    _sending = Future.wait([prev, f]).then((_) {});
   }
 
   void onMessage(_Msg m) {
@@ -261,7 +271,10 @@ Future<FramedConnection> relayConnect(
 }) async {
   final sid = _newSid();
   final sub = relay.subscribe([inTopic]);
+  // In parallel with the subscription: open the publish connection.
+  final warming = relay.warm().catchError((_) {});
   await sub.ready.timeout(readyTimeout);
+  await warming;
   final pipe = _Pipe(relay, outTopic, sid);
   final s = sub.events.listen(
     (e) {
@@ -285,6 +298,98 @@ Future<FramedConnection> relayConnect(
       await sub.close();
     },
   );
+}
+
+/// Host side, long-lived: one subscription to [inTopic] and one warm
+/// publish connection shared by every session, so a session costs no
+/// subscribe and no TLS handshake. Sessions are told apart by their id.
+/// The desktop app keeps one; the CLI uses [relayConnect].
+class RelayDialer {
+  final Relay relay;
+  final String outTopic;
+  final String inTopic;
+  final Duration readyTimeout;
+  RelaySubscription? _sub;
+  StreamSubscription<RelayEvent>? _events;
+  Future<void>? _ready;
+  final _pipes = <String, _Pipe>{};
+
+  RelayDialer(
+    this.relay, {
+    required this.outTopic,
+    required this.inTopic,
+    this.readyTimeout = const Duration(seconds: 15),
+  });
+
+  /// Whether the shared subscription is up (or coming up).
+  bool get open => _ready != null;
+
+  Future<void> _ensure() {
+    final r = _ready;
+    if (r != null) return r;
+    final sub = relay.subscribe([inTopic]);
+    _sub = sub;
+    void fail(Object e) {
+      if (!identical(_sub, sub)) return;
+      _drop(e);
+    }
+
+    _events = sub.events.listen(
+      (e) {
+        if (e.topic != inTopic) return;
+        final m = _Msg.decode(e.body);
+        if (m != null) _pipes[m.sid]?.onMessage(m);
+      },
+      onError: fail,
+      onDone: () => fail(RelayException('relay closed the stream')),
+    );
+    final ready = Future.wait([
+      sub.ready.timeout(readyTimeout),
+      relay.warm().catchError((_) {}),
+    ]).then((_) {});
+    _ready = ready;
+    ready.catchError((Object e) => fail(e));
+    return ready;
+  }
+
+  void _drop(Object e) {
+    final sub = _sub, ev = _events;
+    _sub = null;
+    _events = null;
+    _ready = null;
+    for (final p in _pipes.values) {
+      if (!p._in.isClosed) {
+        p._in.addError(e);
+        p._in.close();
+      }
+    }
+    _pipes.clear();
+    ev?.cancel();
+    sub?.close();
+  }
+
+  /// Opens a session. Brings the shared subscription up first if needed.
+  Future<FramedConnection> connect() async {
+    await _ensure();
+    final sid = _newSid();
+    final pipe = _Pipe(relay, outTopic, sid);
+    _pipes[sid] = pipe;
+    return FramedConnection(
+      pipe.input,
+      pipe.write,
+      close: () async {
+        await pipe.close();
+        _pipes.remove(sid);
+      },
+    );
+  }
+
+  /// Drops the shared subscription; the next [connect] opens a new one.
+  /// For when the phone did not answer: the stream may be silently dead
+  /// (sleep, network change).
+  void reset() => _drop(RelayException('reset'));
+
+  Future<void> close() async => _drop(RelayException('closed'));
 }
 
 /// Keeper side: subscribes to the host->keeper topic of every paired host
@@ -420,8 +525,15 @@ class RelayKeeperListener {
     var pipe = _sessions[key];
     if (pipe == null) {
       if (m.seq != 0 || m.close) return; // not a session start
-      final n = _sessions.keys.where((k) => k.startsWith('${e.topic}/')).length;
-      if (n >= maxSessionsPerTopic) return;
+      final mine = _sessions.keys
+          .where((k) => k.startsWith('${e.topic}/'))
+          .toList();
+      if (mine.length >= maxSessionsPerTopic) {
+        // The oldest is most likely one whose close message never came (the
+        // CLI exited first); it would otherwise linger until idle timeout.
+        final old = _sessions.remove(mine.first)!;
+        if (!old._in.isClosed) old._in.close();
+      }
       pipe = _Pipe(
         relay,
         out,
@@ -535,6 +647,9 @@ class MemoryRelay implements Relay {
   Object? Function(String topic)? failWith;
 
   @override
+  Future<void> warm() async {}
+
+  @override
   Future<void> publish(String topic, String body) async {
     final f = failWith?.call(topic);
     if (f != null) throw f;
@@ -578,4 +693,67 @@ class _MemSub implements RelaySubscription {
     _r._subs.remove(this);
     if (!_c.isClosed) await _c.close();
   }
+}
+
+/// Latency model of a real relay, for measuring round trips in tests: every
+/// HTTP request costs [rtt]; the first publish and every subscription also
+/// pay [connectCost] (TCP + TLS for a new connection). A message is delivered
+/// to subscribers one [rtt] after publish starts (client to relay to the
+/// other side). Not a benchmark of ntfy.sh itself.
+class SlowRelay implements Relay {
+  final Relay inner;
+  final Duration rtt;
+  final Duration connectCost;
+  bool _publishWarm = false;
+  int subscribes = 0;
+  int publishes = 0;
+
+  SlowRelay(this.inner, {required this.rtt, Duration? connectCost})
+    : connectCost = connectCost ?? rtt * 2;
+
+  @override
+  Future<void> publish(String topic, String body) async {
+    publishes++;
+    if (!_publishWarm) {
+      _publishWarm = true;
+      await Future<void>.delayed(connectCost);
+    }
+    final delivered = Future<void>.delayed(
+      rtt,
+      () => inner.publish(topic, body),
+    );
+    await Future<void>.delayed(rtt);
+    await delivered;
+  }
+
+  /// Opens the publish connection ahead of time (what a warm-up request
+  /// does on a real relay).
+  @override
+  Future<void> warm() async {
+    if (_publishWarm) return;
+    _publishWarm = true;
+    await Future<void>.delayed(connectCost + rtt);
+  }
+
+  bool get warmed => _publishWarm;
+
+  @override
+  RelaySubscription subscribe(List<String> topics) {
+    subscribes++;
+    return _SlowSub(inner.subscribe(topics), connectCost + rtt);
+  }
+}
+
+class _SlowSub implements RelaySubscription {
+  final RelaySubscription inner;
+  final Future<void> _ready;
+  _SlowSub(this.inner, Duration delay)
+    : _ready = Future.wait([inner.ready, Future<void>.delayed(delay)])
+          .then((_) {});
+  @override
+  Future<void> get ready => _ready;
+  @override
+  Stream<RelayEvent> get events => inner.events;
+  @override
+  Future<void> close() => inner.close();
 }

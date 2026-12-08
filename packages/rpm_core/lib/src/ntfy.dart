@@ -62,6 +62,23 @@ class NtfyRelay implements Relay {
     }
   }
 
+  bool _warm = false;
+
+  /// A cheap request that leaves a kept-alive connection in the pool for
+  /// the publishes that follow.
+  @override
+  Future<void> warm() async {
+    if (_warm) return;
+    _warm = true;
+    try {
+      final req = await _http.getUrl(_u('v1/health'));
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      await resp.drain<void>();
+    } catch (_) {
+      _warm = false;
+    }
+  }
+
   @override
   RelaySubscription subscribe(List<String> topics) =>
       _NtfySub(this, topics).._start();
@@ -199,6 +216,11 @@ class FakeNtfyServer {
 
   Future<void> _handle(HttpRequest req) async {
     final path = req.uri.path;
+    if (req.method == 'GET' && path == '/v1/health') {
+      req.response.write('{"healthy":true}');
+      await req.response.close();
+      return;
+    }
     if (req.method == 'GET' && path.endsWith('/json')) {
       final topics = path
           .substring(1, path.length - 5)

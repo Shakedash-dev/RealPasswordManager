@@ -26,6 +26,8 @@ void main() {
     WidgetController.hitTestWarningShouldBeFatal = true;
   });
 
+  late DesktopController current;
+
   Future<void> settle(WidgetTester t, [int rounds = 20]) async {
     for (var i = 0; i < rounds; i++) {
       await t.runAsync(
@@ -55,7 +57,7 @@ void main() {
     late DesktopController c;
     await t.runAsync(() async {
       rig = await Rig.start();
-      c = rig.controller();
+      c = current = rig.controller('home', false);
       if (paired) await rig.pair(c);
       for (final (label, secret) in entries) {
         final e = await c.add(
@@ -74,7 +76,12 @@ void main() {
     return (rig, c);
   }
 
+  /// Sessions close in the background after each answer; let them finish
+  /// before the relay goes away.
   Future<void> close(WidgetTester t) async {
+    for (var i = 0; i < 300 && !current.host.idle; i++) {
+      await settle(t, 1);
+    }
     await t.pumpWidget(const SizedBox());
     await settle(t, 2);
   }
@@ -102,6 +109,7 @@ void main() {
     t,
   ) async {
     final (rig, _) = await app(t, entries: [('GitHub', 'gh-Tr0ub4dor&3')]);
+    rig.ui.typing = const Duration(milliseconds: 400);
     await t.tap(find.byKey(const Key('entry-GitHub')));
     await t.pump();
     await t.tap(find.byKey(const Key('reveal')));

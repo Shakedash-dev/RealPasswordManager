@@ -273,6 +273,33 @@ void main() {
       await c.close();
     });
 
+    test(
+      'sessions left open (no close message) do not lock the host out',
+      () async {
+        final p = await pair();
+        // Twice the per-topic limit of sessions that never say goodbye.
+        for (var i = 0; i < 2 * listener.maxSessionsPerTopic; i++) {
+          final conn = await relayConnect(
+            relay,
+            outTopic: p.h2k,
+            inTopic: p.k2h,
+          );
+          final c = RpmClient.deferred(
+            conn,
+            hostKey: hk,
+            keeperPub: rig.keeperKey.pub,
+            tokens: MemoryTokens(),
+            now: rig.clock.call,
+          );
+          await c.request(Op.ping, {});
+          // No c.close(): as if the process exited first.
+        }
+        final c = await session(p.h2k, p.k2h);
+        expect((await c.request(Op.ping, {})).json['name'], 'Pixel');
+        await c.close();
+      },
+    );
+
     test('every relay message fits the 4096-byte limit', () async {
       // MemoryRelay throws on oversize bodies, so the large test above
       // already proves it; this checks the bound directly.

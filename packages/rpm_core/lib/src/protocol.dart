@@ -91,6 +91,10 @@ abstract final class ErrorCode {
 
   /// The phone blocked this computer: its key was used from a copy.
   static const cloned = 'cloned';
+
+  /// The request in the first handshake message was not accepted there
+  /// (old, replayed, or an op that may not go early); send it normally.
+  static const earlyRefused = 'early_refused';
 }
 
 class RpmError implements Exception {
@@ -185,3 +189,15 @@ RpmMessage checkResponse(RpmMessage m) {
   }
   throw RpmError(ErrorCode.internal, 'malformed response');
 }
+
+/// Requests that may ride in the first handshake message. Not wrap (its
+/// body is the new DEK, which must get the forward secrecy of the full
+/// handshake), pairing or restore.
+const earlyOps = {
+  Op.ping,
+  Op.unwrap,
+  Op.reveal,
+  Op.totp,
+  Op.delete,
+  Op.addRecovery,
+};

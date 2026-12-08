@@ -185,6 +185,12 @@ enum ConnectMode {
   }
 }
 
+/// The keeper never answered the first handshake message: it never saw the
+/// session, so trying again with a new one is safe.
+class HandshakeTimeout extends TimeoutException {
+  HandshakeTimeout(Duration d) : super('the phone did not answer', d);
+}
+
 /// Host side: runs the IK / IKpsk2 handshake as initiator.
 Future<SecureChannel> clientHandshake(
   FramedConnection conn, {
@@ -193,6 +199,7 @@ Future<SecureChannel> clientHandshake(
   Uint8List? psk,
   bool pskFromCode = false,
   Duration timeout = const Duration(seconds: 15),
+  Uint8List? early,
 }) async {
   final mode = psk == null
       ? ConnectMode.session
@@ -200,14 +207,22 @@ Future<SecureChannel> clientHandshake(
       ? ConnectMode.pairCode
       : ConnectMode.pair;
   try {
-    // payload1 is replayable in IK, so it never carries a request.
+    // payload1 can be replayed by whoever recorded it (IK), so only a
+    // request that is safe to see twice goes there ([early]; see
+    // RpmClient), with a timestamp the keeper checks against a replay cache.
     final (ini, m1) = await NoiseInitiator.start(
       staticKey: hostKey,
       remoteStatic: keeperPub,
       psk: psk,
+      payload: early,
     );
     conn.writeFrame([mode.wire, ...m1]);
-    final m2 = await conn.readFrame(timeout: timeout);
+    final Uint8List m2;
+    try {
+      m2 = await conn.readFrame(timeout: timeout);
+    } on TimeoutException {
+      throw HandshakeTimeout(timeout);
+    }
     final (sess, _) = await ini.finish(m2);
     return SecureChannel(conn, sess);
   } catch (_) {

@@ -24,8 +24,11 @@ class DesktopController extends ChangeNotifier {
   final RpmHost host;
   DesktopController(this.host);
 
-  factory DesktopController.fromEnvironment() =>
-      DesktopController(RpmHost(HostStore.fromEnv(Platform.environment)));
+  /// Keeps the relay connection open between operations (the startup ping
+  /// opens it), so each request skips the subscribe and TLS setup.
+  factory DesktopController.fromEnvironment() => DesktopController(
+    RpmHost(HostStore.fromEnv(Platform.environment), persistent: true),
+  );
 
   List<IndexEntry> _entries = [];
   List<IndexEntry> get entries => _entries;

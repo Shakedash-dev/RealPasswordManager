@@ -27,8 +27,12 @@ class RigUi implements KeeperUi {
   /// The simulated user reads the code off the computer's screen.
   String? Function()? codeSource;
   final typed = <String>[];
+
+  /// How long the simulated user takes to type the code.
+  Duration typing = Duration.zero;
   @override
   Future<String?> enterCode(Prompt p, {required int attempt}) async {
+    if (typing > Duration.zero) await Future<void>.delayed(typing);
     final c = codeSource?.call();
     if (c != null) typed.add(c);
     return c;
@@ -91,8 +95,17 @@ class Rig {
   }
 
   /// A controller on a new store in [name] under the rig's temp folder.
-  DesktopController controller([String name = 'home']) => DesktopController(
-    RpmHost(HostStore(Directory("${tmp.path}/$name")), relay: relay.url),
+  /// [persistent] as in the app; widget tests turn it off because their
+  /// fake-time zone does not see a connection opened outside it.
+  DesktopController controller([
+    String name = 'home',
+    bool persistent = true,
+  ]) => DesktopController(
+    RpmHost(
+      HostStore(Directory("${tmp.path}/$name")),
+      relay: relay.url,
+      persistent: persistent,
+    ),
   );
 
   /// Pairs [c] with the current phone, as the QR scan would.

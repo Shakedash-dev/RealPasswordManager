@@ -6,7 +6,8 @@ import 'package:rpm_core/rpm_core.dart';
 
 import 'store.dart';
 
-/// Called with the 2-digit match code while the phone shows its prompt.
+/// Called with the code the phone made for a request; the user types it
+/// on the phone.
 typedef MatchCode = void Function(String code);
 
 /// Why a host operation could not run. [kind] lets a UI pick its wording;
@@ -96,6 +97,7 @@ class RpmHost {
     this.relay,
     this.addr,
     this.handshake = const Duration(seconds: 15),
+    this.persistent = false,
   });
 
   KeeperInfo? get phone => store.keeper;
@@ -105,7 +107,69 @@ class RpmHost {
 
   bool covered(IndexEntry e) => store.recoveryWrapOf(e) != null;
 
-  /// Opens one session to the phone, runs [f], closes it.
+  /// Keeps one relay subscription and connection open between operations
+  /// (the desktop app). Off for the CLI, which runs one operation.
+  final bool persistent;
+
+  NtfyRelay? _relay;
+  RelayDialer? _dialer;
+  String? _dialerKey;
+  final _closing = <Future<void>>{};
+
+  RelayDialer _dialerFor(KeeperInfo k) {
+    final url = relay ?? k.relay!;
+    final key = '$url|${k.h2k}|${k.k2h}';
+    if (_dialer != null && _dialerKey == key) return _dialer!;
+    _dialer?.close();
+    _relay?.close();
+    final r = _relay = NtfyRelay(url);
+    _dialerKey = key;
+    return _dialer = RelayDialer(r, outTopic: k.h2k!, inTopic: k.k2h!);
+  }
+
+  /// Opens the relay subscription ahead of the first operation.
+  Future<void> warmUp() async {
+    final k = store.keeper;
+    if (!persistent || addr != null || k == null || !k.viaRelay) return;
+    try {
+      final c = await _dialerFor(k).connect();
+      unawaited(c.close());
+    } catch (_) {}
+  }
+
+  /// No session is still being closed.
+  bool get idle => _closing.isEmpty;
+
+  /// Sessions are closed after the answer is back, off the critical path.
+  /// The CLI awaits this before it exits.
+  Future<void> drain() async {
+    await Future.wait(_closing.toList())
+        .timeout(const Duration(seconds: 5), onTimeout: () => const []);
+  }
+
+  /// Closes the kept-open relay connection (persistent mode).
+  Future<void> dispose() async {
+    await drain();
+    await _dialer?.close();
+    _relay?.close();
+    _dialer = null;
+    _relay = null;
+  }
+
+  void _closeLater(RpmClient c, [NtfyRelay? own]) {
+    late final Future<void> f;
+    f = c.close().catchError((_) {}).whenComplete(() {
+      own?.close();
+      _closing.remove(f);
+    });
+    _closing.add(f);
+  }
+
+  /// Opens one session to the phone and runs [f]. The handshake waits for
+  /// the first request, which travels inside it (one relay trip less). If
+  /// the phone does not answer the handshake, tries once more on a fresh
+  /// subscription: the public relay keeps no copies, so a message sent
+  /// while the phone was reconnecting is simply gone.
   Future<T> withPhone<T>(
     Future<T> Function(RpmClient client, KeeperInfo phone) f,
   ) async {
@@ -124,63 +188,56 @@ class RpmHost {
       );
     }
     final (hostKey, _) = await store.hostIdentity();
-    final RpmClient c;
-    NtfyRelay? r;
-    if (addr != null) {
-      final (h, p) = parseAddress(addr!);
-      c = await RpmClient.connect(
-        await connectTcp(h, p),
+    for (var attempt = 0; ; attempt++) {
+      final FramedConnection conn;
+      NtfyRelay? own;
+      try {
+        if (addr != null) {
+          final (h, p) = parseAddress(addr!);
+          conn = await connectTcp(h, p);
+        } else if (persistent) {
+          final d = _dialerFor(k);
+          if (attempt > 0) d.reset();
+          conn = await d.connect();
+        } else {
+          // One operation: a relay connection of its own, closed with it.
+          final r = own = NtfyRelay(relay ?? k.relay!);
+          conn = await relayConnect(r, outTopic: k.h2k!, inTopic: k.k2h!);
+        }
+      } on TimeoutException {
+        own?.close();
+        if (attempt >= 1) throw _unreachable();
+        continue;
+      } on RelayException catch (e) {
+        own?.close();
+        if (attempt >= 1) {
+          throw HostException(HostError.unreachable, 'relay: ${e.message}');
+        }
+        continue;
+      }
+      final c = RpmClient.deferred(
+        conn,
         hostKey: hostKey,
         keeperPub: k.pub,
+        timeout: handshake,
         tokens: store.sessionTokens,
       );
-    } else {
-      r = NtfyRelay(relay ?? k.relay!);
       try {
-        c = await _connectRelay(r, k, hostKey);
-      } catch (_) {
-        r.close();
-        rethrow;
+        return await f(c, k);
+      } on HandshakeTimeout {
+        if (attempt >= 1) throw _unreachable();
+      } finally {
+        _closeLater(c, own);
       }
-    }
-    try {
-      return await f(c, k);
-    } finally {
-      await c.close();
-      r?.close();
     }
   }
 
-  /// One retry with a fresh session: the public relay keeps no copies, so a
-  /// message sent while the phone was reconnecting is simply gone.
-  Future<RpmClient> _connectRelay(
-    NtfyRelay relay,
-    KeeperInfo k,
-    NoiseKeyPair hostKey,
-  ) async {
-    for (var attempt = 0; ; attempt++) {
-      try {
-        return await RpmClient.connect(
-          await relayConnect(relay, outTopic: k.h2k!, inTopic: k.k2h!),
-          hostKey: hostKey,
-          keeperPub: k.pub,
-          timeout: handshake,
-          tokens: store.sessionTokens,
-        );
-      } on TimeoutException {
-        if (attempt >= 1) {
-          throw HostException(
-            HostError.unreachable,
-            'the phone did not answer. Is RPM Keeper running and online? '
-            '(It needs internet access; any network works. If its status '
-            'line says the relay refused a reply, the relay hit a limit.)',
-          );
-        }
-      } on FramingException {
-        if (attempt >= 1) rethrow;
-      }
-    }
-  }
+  HostException _unreachable() => HostException(
+    HostError.unreachable,
+    'the phone did not answer. Is RPM Keeper running and online? '
+    '(It needs internet access; any network works. If its status '
+    'line says the relay refused a reply, the relay hit a limit.)',
+  );
 
   Future<PhoneStatus> ping() => withPhone((c, k) async {
     final r = await c.request(Op.ping, {});

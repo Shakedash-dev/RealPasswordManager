@@ -237,6 +237,8 @@ Future<int> runRpm(
   } on NoiseException {
     stderr.writeln('realpm: secure handshake failed (wrong phone key?).');
     return Exit.network;
+  } finally {
+    await host.drain();
   }
 }
 

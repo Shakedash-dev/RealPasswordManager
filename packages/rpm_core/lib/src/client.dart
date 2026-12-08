@@ -11,16 +11,48 @@ abstract interface class SessionTokens {
   Future<void> write(String token);
 }
 
-/// Host-side request/response client over an established [SecureChannel].
+/// Largest first request sent early (one Noise message, with room).
+const maxEarlyRequest = 32 * 1024;
+
+/// Host-side request/response client over a [SecureChannel].
 /// One request in flight at a time (the keeper handles them sequentially).
 class RpmClient {
-  final SecureChannel channel;
+  SecureChannel? _channel;
   final SessionTokens? tokens;
   int _id = 0;
   bool _tokSent = false;
   Future<void> _lock = Future.value();
 
-  RpmClient(this.channel, {this.tokens});
+  // Deferred handshake (see [deferred]).
+  FramedConnection? _conn;
+  NoiseKeyPair? _hostKey;
+  Uint8List? _keeperPub;
+  Duration _hsTimeout = const Duration(seconds: 15);
+  DateTime Function() _now = DateTime.now;
+
+  RpmClient(SecureChannel channel, {this.tokens}) : _channel = channel;
+
+  RpmClient._deferred(this.tokens);
+
+  SecureChannel get channel => _channel!;
+
+  /// Like [connect], but the handshake waits for the first request, which
+  /// then travels inside the first handshake message when it is in
+  /// [earlyOps]: one relay trip less. The handshake timeout
+  /// ([HandshakeTimeout]) surfaces from that first request.
+  static RpmClient deferred(
+    FramedConnection conn, {
+    required NoiseKeyPair hostKey,
+    required Uint8List keeperPub,
+    Duration timeout = const Duration(seconds: 15),
+    SessionTokens? tokens,
+    DateTime Function()? now,
+  }) => RpmClient._deferred(tokens)
+    .._conn = conn
+    .._hostKey = hostKey
+    .._keeperPub = keeperPub
+    .._hsTimeout = timeout
+    .._now = now ?? DateTime.now;
 
   /// Connects as an already-paired host (Noise_IK).
   static Future<RpmClient> connect(
@@ -91,18 +123,30 @@ class RpmClient {
     void Function(String code)? onMatchCode,
   }) {
     final f = _lock.then((_) async {
-      final id = ++_id;
+      var id = ++_id;
       // First request of the session carries the session token.
       final tok = !_tokSent ? tokens?.read() : null;
       _tokSent = true;
-      await channel.send(
-        RpmMessage({
-          ...args,
-          'op': op,
-          'id': id,
-          'tok': ?tok,
-        }, body).encode(),
-      );
+      Uint8List msg(int id, {int? ts}) => RpmMessage({
+        ...args,
+        'op': op,
+        'id': id,
+        'tok': ?tok,
+        'ts': ?ts,
+      }, body).encode();
+      var early = false;
+      if (_channel == null) {
+        final m = msg(id, ts: _now().millisecondsSinceEpoch);
+        early = earlyOps.contains(op) && m.length <= maxEarlyRequest;
+        _channel = await clientHandshake(
+          _conn!,
+          hostKey: _hostKey!,
+          keeperPub: _keeperPub!,
+          timeout: _hsTimeout,
+          early: early ? m : null,
+        );
+      }
+      if (!early) await channel.send(msg(id));
       while (true) {
         final resp = RpmMessage.decode(await channel.receive(timeout: timeout));
         if (resp.json['id'] != id) {
@@ -117,6 +161,15 @@ class RpmClient {
         }
         final next = resp.json['next'];
         if (next is String) await tokens?.write(next);
+        final err = resp.json['error'];
+        if (early && err is Map && err['code'] == ErrorCode.earlyRefused) {
+          // Too old, seen before, or not allowed early: send it again the
+          // normal way, inside the channel.
+          early = false;
+          id = ++_id;
+          await channel.send(msg(id));
+          continue;
+        }
         return checkResponse(resp);
       }
     });
@@ -124,7 +177,7 @@ class RpmClient {
     return f;
   }
 
-  Future<void> close() => channel.close();
+  Future<void> close() => _channel?.close() ?? _conn!.close();
 }
 
 /// [SessionTokens] in memory (tests, demos).
