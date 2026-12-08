@@ -9,6 +9,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rps_ui/rps_ui.dart';
+import 'package:rps_ui/testing.dart';
 import 'package:rps_core/rps_core.dart';
 import 'package:rps_keeper/keeper_controller.dart';
 import 'package:rps_keeper/ui/activity_screen.dart';
@@ -17,16 +19,9 @@ import 'package:rps_keeper/ui/home_screen.dart';
 import 'package:rps_keeper/ui/pair_screen.dart';
 import 'package:rps_keeper/ui/phrase_screen.dart';
 import 'package:rps_keeper/ui/secret_screen.dart';
-import 'package:rps_keeper/ui/theme.dart';
 
 import 'fakes.dart';
 import 'relay_host.dart';
-
-Future<void> _font(String family, String path) async {
-  final l = FontLoader(family)
-    ..addFont(Future.value(ByteData.sublistView(File(path).readAsBytesSync())));
-  await l.load();
-}
 
 class _Ui implements KeeperUi {
   @override
@@ -38,22 +33,7 @@ class _Ui implements KeeperUi {
 const _size = Size(412, 892);
 
 void main() {
-  setUpAll(() async {
-    await _font('RedHatDisplay', 'assets/fonts/RedHatDisplay.ttf');
-    await _font('RedHatText', 'assets/fonts/RedHatText.ttf');
-    await _font('RedHatMono', 'assets/fonts/RedHatMono.ttf');
-    // flutter_tester lives in <flutter>/bin/cache/artifacts/engine/<os>/.
-    var d = File(Platform.resolvedExecutable).parent;
-    while (d.path != d.parent.path &&
-        !File('${d.path}/artifacts/material_fonts/MaterialIcons-Regular.otf')
-            .existsSync()) {
-      d = d.parent;
-    }
-    await _font(
-      'MaterialIcons',
-      '${d.path}/artifacts/material_fonts/MaterialIcons-Regular.otf',
-    );
-  });
+  setUpAll(loadRpsFonts);
 
   Future<void> shot(
     WidgetTester t,

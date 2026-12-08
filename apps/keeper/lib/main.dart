@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:rps_ui/rps_ui.dart';
 
 import 'keeper_controller.dart';
 import 'platform/android.dart';
 import 'ui/home_screen.dart';
-import 'ui/theme.dart';
 import 'ui/ui_bridge.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();

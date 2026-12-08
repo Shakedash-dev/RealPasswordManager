@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:rps_ui/rps_ui.dart';
 import 'package:rps_core/rps_core.dart';
 
 import '../keeper_controller.dart';
-import 'common.dart';
 
 /// Entry policy editor. Policy lives on the phone only; the computer cannot
 /// change it.

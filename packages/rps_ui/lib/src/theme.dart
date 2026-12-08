@@ -16,9 +16,10 @@ abstract final class Rps {
   static const green = Color(0xFF1E8A52);
   static const grey = Color(0xFF6B7280);
 
-  static const display = 'RedHatDisplay';
-  static const text = 'RedHatText';
-  static const mono = 'RedHatMono';
+  // Fonts ship in this package, so their family names carry its prefix.
+  static const display = 'packages/rps_ui/RedHatDisplay';
+  static const text = 'packages/rps_ui/RedHatText';
+  static const mono = 'packages/rps_ui/RedHatMono';
 
   static TextStyle w(
     String family,

@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:rps_ui/rps_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:rps_core/rps_core.dart';
 
 import '../keeper_controller.dart';
 import 'nav.dart';
-import 'theme.dart';
 
 /// Builds the camera view; calls [onCode] with each QR text it reads.
 /// Injectable so widget tests run without a camera.

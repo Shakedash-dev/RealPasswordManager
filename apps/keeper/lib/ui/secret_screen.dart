@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:rps_ui/rps_ui.dart';
 import 'package:rps_core/rps_core.dart';
 
-import 'theme.dart';
 import 'nav.dart';
 
 /// Displays a phone-only secret on a night surface. FLAG_SECURE is set by

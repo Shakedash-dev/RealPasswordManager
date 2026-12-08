@@ -1,11 +1,10 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:rps_ui/rps_ui.dart';
 import 'package:rps_core/rps_core.dart';
 
-import 'common.dart';
 import 'nav.dart';
-import 'theme.dart';
 
 String verbFor(PromptAction a) => switch (a) {
   PromptAction.create => 'Lock a new secret',

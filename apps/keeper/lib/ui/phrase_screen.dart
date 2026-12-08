@@ -2,11 +2,11 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rps_ui/rps_ui.dart';
 import 'package:rps_core/rps_core.dart';
 
 import '../keeper_controller.dart';
 import 'nav.dart';
-import 'theme.dart';
 
 /// First run: nothing else in the app is reachable until a recovery phrase
 /// exists. The phrase is the phone's half of the 2-of-4 recovery posture:

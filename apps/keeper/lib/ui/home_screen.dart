@@ -1,16 +1,15 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rps_ui/rps_ui.dart';
 import 'package:rps_core/rps_core.dart';
 
 import '../keeper_controller.dart';
 import 'activity_screen.dart';
 import 'approval_screen.dart';
-import 'common.dart';
 import 'entry_screen.dart';
 import 'pair_screen.dart';
 import 'phrase_screen.dart';
 import 'recovery_screen.dart';
-import 'theme.dart';
 
 class HomeScreen extends StatelessWidget {
   final KeeperController controller;

@@ -14,6 +14,8 @@ dependencies:
   qr_flutter: ^4.1.0
   rps_core:
     path: ../../packages/rps_core
+  rps_ui:
+    path: ../../packages/rps_ui
 
 dev_dependencies:
   flutter_test:
@@ -22,13 +24,3 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  fonts:
-    - family: RedHatDisplay
-      fonts:
-        - asset: assets/fonts/RedHatDisplay.ttf
-    - family: RedHatText
-      fonts:
-        - asset: assets/fonts/RedHatText.ttf
-    - family: RedHatMono
-      fonts:
-        - asset: assets/fonts/RedHatMono.ttf
