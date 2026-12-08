@@ -179,6 +179,30 @@ void main() {
       HomeScreen(controller: c, activePrompt: ValueNotifier(null)),
     );
     await shot(t, 'activity', ActivityScreen(controller: c));
+
+    // A copy of the computer's files was used: blocked, told to re-pair.
+    final h = c.keeper.state.hosts.values.single;
+    h.cloned = true;
+    t.view.physicalSize = _size * 2;
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: Rpm.theme(Brightness.light),
+        home: HomeScreen(controller: c, activePrompt: ValueNotifier(null)),
+      ),
+    );
+    await t.pump();
+    await t.scrollUntilVisible(find.byKey(const Key('host-work-laptop')), 200);
+    expect(
+      find.textContaining('Blocked: its key was used from a copy'),
+      findsOneWidget,
+    );
+    await shot(
+      t,
+      'home_blocked',
+      HomeScreen(controller: c, activePrompt: ValueNotifier(null)),
+    );
     await t.runAsync(() => c.stop());
   });
 

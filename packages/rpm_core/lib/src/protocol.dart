@@ -88,6 +88,9 @@ abstract final class ErrorCode {
   static const busy = 'busy';
   static const internal = 'internal';
   static const notPaired = 'not_paired';
+
+  /// The phone blocked this computer: its key was used from a copy.
+  static const cloned = 'cloned';
 }
 
 class RpmError implements Exception {

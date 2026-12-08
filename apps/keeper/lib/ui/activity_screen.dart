@@ -9,7 +9,9 @@ IconData outcomeIcon(String o) => switch (o) {
   'rate_limited' => Icons.hourglass_bottom,
   'rejected_unknown_host' ||
   'bad_psk' ||
-  'mismatch' => Icons.gpp_maybe_outlined,
+  'mismatch' ||
+  'suspected' ||
+  'wrong' => Icons.gpp_maybe_outlined,
   _ => Icons.error_outline,
 };
 
@@ -26,6 +28,8 @@ String describe(AuditEvent e) {
           : 'Paired ${e.host ?? e.label ?? ''}',
     'connect' => 'Unknown computer tried to connect',
     'recovery' => 'Recovery key ${e.outcome}',
+    'clone' => 'Blocked ${e.host}: its key was used from a copy',
+    'code' => 'Wrong code typed 3 times for "${e.label}"',
     _ => '${e.action} ${e.label ?? ''}',
   };
   return what;

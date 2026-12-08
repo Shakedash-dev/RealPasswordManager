@@ -501,6 +501,28 @@ void main() {
     expect(vault.prompts.last.label, 'Bank');
   });
 
+  test('copied store: the phone notices and blocks the key', () async {
+    await pair();
+    await realpm(['add', 'Bank', '--stdin'], stdinText: 'bank-pw');
+    final loot = (await tmp.createTemp('loot')).path;
+    await Process.run('cp', ['-a', '$home/.', loot]);
+    // The real computer keeps working.
+    for (var i = 0; i < 2; i++) {
+      expect((await realpm(['ping'])).exitCode, 0);
+    }
+    final prompts = vault.prompts.length;
+    var r = await realpm(['get', 'Bank', '--stdout'], rpmHome: loot);
+    expect(r.exitCode, isNot(0));
+    expect(out(r), isEmpty);
+    expect(r.stderr, contains('copy'));
+    expect(vault.prompts.length, prompts, reason: 'refused before a prompt');
+    expect(keeper.state.hosts.values.single.cloned, isTrue);
+    // Both are the same key, so the real one is blocked too until re-paired.
+    r = await realpm(['ping']);
+    expect(r.exitCode, isNot(0));
+    expect(r.stderr, contains('pair again'));
+  });
+
   test('lost computer: backup, new computer, pair, everything opens', () async {
     await pair();
     await realpm(['add', 'GitHub', '--stdin'], stdinText: 'gh-pw');

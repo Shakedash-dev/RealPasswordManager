@@ -103,13 +103,36 @@ class TrustedHost {
   /// host at pairing. Null for hosts paired over direct TCP.
   final String? relayIn;
   final String? relayOut;
+
+  /// Session ratchet (clone detection). [token] is the last one this host
+  /// proved it holds; [pending] are tokens handed out and not yet used.
+  /// Each session presents one and gets a fresh one. A copy of the
+  /// computer's files falls behind the real one, and the first stale token
+  /// marks the host [cloned].
+  String? token;
+  List<String> pending;
+
+  /// A stale or missing token was presented: some copy of this computer's
+  /// key exists. Blocked until removed and paired again.
+  bool cloned;
+
+  /// Denials in a row and the lockout they caused. Persisted, so restarting
+  /// the app does not lift a lockout.
+  int denials;
+  DateTime? lockedUntil;
+
   TrustedHost({
     required this.pub,
     required this.name,
     required this.pairedAt,
     this.relayIn,
     this.relayOut,
-  });
+    this.token,
+    List<String>? pending,
+    this.cloned = false,
+    this.denials = 0,
+    this.lockedUntil,
+  }) : pending = pending ?? [];
 
   String get pubHex => hexEncode(pub);
 
@@ -119,6 +142,12 @@ class TrustedHost {
     'paired_at': pairedAt.toUtc().toIso8601String(),
     if (relayIn != null) 'relay_in': relayIn,
     if (relayOut != null) 'relay_out': relayOut,
+    if (token != null) 'token': token,
+    if (pending.isNotEmpty) 'pending': pending,
+    if (cloned) 'cloned': true,
+    if (denials != 0) 'denials': denials,
+    if (lockedUntil != null)
+      'locked_until': lockedUntil!.toUtc().toIso8601String(),
   };
 
   static TrustedHost fromJson(Map<String, dynamic> j) => TrustedHost(
@@ -127,6 +156,13 @@ class TrustedHost {
     pairedAt: DateTime.parse(j['paired_at'] as String),
     relayIn: j['relay_in'] as String?,
     relayOut: j['relay_out'] as String?,
+    token: j['token'] as String?,
+    pending: [for (final t in (j['pending'] as List? ?? const [])) '$t'],
+    cloned: j['cloned'] == true,
+    denials: (j['denials'] as num?)?.toInt() ?? 0,
+    lockedUntil: j['locked_until'] == null
+        ? null
+        : DateTime.parse(j['locked_until'] as String),
   );
 }
 

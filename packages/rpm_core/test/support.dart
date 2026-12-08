@@ -107,21 +107,33 @@ class Rig {
     return h;
   }
 
+  /// Each paired host's session tokens, by host public key (hex).
+  final tokens = <String, MemoryTokens>{};
+
   Future<(NoiseKeyPair, RpmClient)> pairNewHost([
     String name = 'laptop',
   ]) async {
     final hk = await NoiseKeyPair.generate();
     final offer = keeper.startPairing(address: '127.0.0.1:1');
+    final t = tokens[hexEncode(hk.pub)] = MemoryTokens();
     final (c, _) = await RpmClient.pair(
       connect(),
       hostKey: hk,
       keeperPub: keeperKey.pub,
       psk: offer.psk,
       hostName: name,
+      tokens: t,
     );
     return (hk, c);
   }
 
-  Future<RpmClient> session(NoiseKeyPair hk) =>
-      RpmClient.connect(connect(), hostKey: hk, keeperPub: keeperKey.pub);
+  /// A new session. [tokens] defaults to the host's own (a copy of the
+  /// computer's files would bring its own).
+  Future<RpmClient> session(NoiseKeyPair hk, {SessionTokens? tokens}) =>
+      RpmClient.connect(
+        connect(),
+        hostKey: hk,
+        keeperPub: keeperKey.pub,
+        tokens: tokens ?? this.tokens[hexEncode(hk.pub)],
+      );
 }

@@ -132,6 +132,7 @@ class RpmHost {
         await connectTcp(h, p),
         hostKey: hostKey,
         keeperPub: k.pub,
+        tokens: store.sessionTokens,
       );
     } else {
       r = NtfyRelay(relay ?? k.relay!);
@@ -164,6 +165,7 @@ class RpmHost {
           hostKey: hostKey,
           keeperPub: k.pub,
           timeout: handshake,
+          tokens: store.sessionTokens,
         );
       } on TimeoutException {
         if (attempt >= 1) {
@@ -240,6 +242,7 @@ class RpmHost {
               helloExtra: {
                 'relay': {'h2k': h2k, 'k2h': k2h},
               },
+              tokens: store.sessionTokens,
             );
             await client.close();
             final phoneName = '${resp.json['name'] ?? 'phone'}';
@@ -518,5 +521,8 @@ String explainRpmError(RpmError e) => switch (e.code) {
   ErrorCode.mismatch =>
     'the stored blob does not match this entry (tampered or corrupt)',
   ErrorCode.policy => e.message,
+  ErrorCode.cloned =>
+    '${e.message}. Someone may have copied this computer\'s RPM folder; '
+        'if you did not, treat this computer as compromised',
   _ => '${e.code}: ${e.message}',
 };

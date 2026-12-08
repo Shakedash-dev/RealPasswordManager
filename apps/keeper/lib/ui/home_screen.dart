@@ -206,11 +206,18 @@ class HomeScreen extends StatelessWidget {
       key: Key('host-${h.name}'),
       leading: const _TypeBadge(null),
       title: h.name,
-      subtitle: paused
+      subtitle: h.cloned
+          ? 'Blocked: its key was used from a copy of that computer\'s files. '
+                'Remove it and pair again.'
+          : paused
           ? 'Paused after repeated denials. Tap to resume.'
           : 'Paired ${d.day} ${_months[d.month - 1]} ${d.year}  ·  key ${hexEncode(h.pub).substring(0, 8)}',
-      warn: paused,
-      onTap: paused ? controller.clearLockouts : null,
+      warn: paused || h.cloned,
+      onTap: h.cloned
+          ? () => _confirmRemove(context, h)
+          : paused
+          ? controller.clearLockouts
+          : null,
       trailing: PopupMenuButton<String>(
         key: Key('host-menu-${h.name}'),
         tooltip: 'More',

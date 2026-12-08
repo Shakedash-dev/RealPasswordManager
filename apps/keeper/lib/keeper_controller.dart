@@ -130,6 +130,15 @@ class KeeperController extends ChangeNotifier {
   }
 
   void _onAudit(AuditEvent e) {
+    // Shown in the always-on notification too, so it is seen even if the
+    // app is never opened.
+    if (e.action == 'clone') {
+      platform
+          .startForegroundService(
+            'Blocked ${e.host}: its key was copied. Open RPM.',
+          )
+          .catchError((_) {});
+    }
     _auditWrite = _auditWrite
         .then((_) async {
           await audit.append(e);
@@ -187,8 +196,8 @@ class KeeperController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clearLockouts() {
-    keeper.clearLockouts();
+  Future<void> clearLockouts() async {
+    await keeper.clearLockouts();
     notifyListeners();
   }
 

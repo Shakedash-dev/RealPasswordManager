@@ -142,6 +142,11 @@ class HostStore {
   File get _hostFile => File('${dir.path}/host.json');
   File get _keeperFile => File('${dir.path}/keeper.json');
   File get _indexFile => File('${dir.path}/index.json');
+  File get _sessionFile => File('${dir.path}/session.json');
+
+  /// The session token the phone handed out last (clone detection: a copy
+  /// of this folder falls behind and the phone blocks the key).
+  SessionTokens get sessionTokens => _StoreTokens(this);
   Directory get _blobs => Directory('${dir.path}/blobs');
 
   static void _chmod(String path, String mode) {
@@ -375,4 +380,14 @@ class HostStore {
     }
     throw StoreException('no entry "$query" (see `realpm ls`)');
   }
+}
+
+class _StoreTokens implements SessionTokens {
+  final HostStore s;
+  _StoreTokens(this.s);
+  @override
+  String? read() => s._readJson(s._sessionFile)?['token'] as String?;
+  @override
+  Future<void> write(String token) async =>
+      s._writeJson(s._sessionFile, {'v': 1, 'token': token});
 }

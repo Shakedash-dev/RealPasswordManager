@@ -112,9 +112,12 @@ class KeeperLimits {
 
 class _HostRate {
   final prompts = <DateTime>[];
-  int denials = 0;
-  DateTime? lockedUntil;
 }
+
+/// Tokens handed out and not yet used, per host. More than one so that two
+/// sessions racing from the same computer (app and CLI) do not look like a
+/// copy.
+const _maxPendingTokens = 4;
 
 Uint8List _random(int n) =>
     Uint8List.fromList(SecretKeyData.random(length: n).bytes);
@@ -286,11 +289,18 @@ class Keeper {
   }
 
   /// Lifts per-host lockouts (user action on the phone).
-  void clearLockouts() => _hostRates.clear();
+  Future<void> clearLockouts() async {
+    _hostRates.clear();
+    for (final h in state.hosts.values) {
+      h.denials = 0;
+      h.lockedUntil = null;
+    }
+    await _persist();
+  }
 
   /// Remaining lockout for [host], or null.
   Duration? lockoutFor(Uint8List hostPub) {
-    final until = _hostRates[hexEncode(hostPub)]?.lockedUntil;
+    final until = state.hosts[hexEncode(hostPub)]?.lockedUntil;
     if (until == null) return null;
     final d = until.difference(now());
     return d.isNegative ? null : d;
@@ -299,10 +309,11 @@ class Keeper {
   void _hostGate(TrustedHost host) {
     final r = _hostRates.putIfAbsent(host.pubHex, _HostRate.new);
     final t = now();
-    if (r.lockedUntil != null && t.isBefore(r.lockedUntil!)) {
+    final until = host.lockedUntil;
+    if (until != null && t.isBefore(until)) {
       throw RpmError(
         ErrorCode.rateLimited,
-        'too many denied requests; ${host.name} is paused for ${r.lockedUntil!.difference(t).inSeconds + 1}s',
+        'too many denied requests; ${host.name} is paused for ${until.difference(t).inSeconds + 1}s',
       );
     }
     r.prompts.removeWhere((p) => t.difference(p) >= const Duration(minutes: 1));
@@ -328,20 +339,62 @@ class Keeper {
   }) => _exclusive(() async {
     _hostGate(host);
     if (rec != null) _rateCheck(rec);
-    final r = _hostRates[host.pubHex]!;
     try {
       if (code != null) await _codeGate(code, host);
       final v = await f();
-      r.denials = 0;
+      if (host.denials != 0) {
+        host.denials = 0;
+        await _persist();
+      }
       return v;
     } on VaultDenied {
-      if (++r.denials >= limits.denialsBeforeLockout) {
-        r.denials = 0;
-        r.lockedUntil = now().add(limits.lockout);
+      if (++host.denials >= limits.denialsBeforeLockout) {
+        host.denials = 0;
+        host.lockedUntil = now().add(limits.lockout);
       }
+      await _persist();
       rethrow;
     }
   });
+
+  /// Checks the session token the computer presented with its first request
+  /// in a session and returns a fresh one for it to keep. A token that is
+  /// neither the current one nor one handed out since means a copy of the
+  /// computer's files is in use: the host is blocked for good (both copies,
+  /// since they are indistinguishable) and the user is told to re-pair.
+  Future<String> _ratchet(TrustedHost host, Object? presented) async {
+    if (host.cloned) throw _clonedError(host);
+    bool isIn(String? t) =>
+        t != null && presented is String && _eqStr(t, presented);
+    final pendingHit = host.pending.where(isIn).firstOrNull;
+    if (pendingHit != null) {
+      host.token = pendingHit;
+      host.pending.clear();
+    } else if (host.token == null && presented == null) {
+      // Paired before the ratchet existed, or never stored its first token:
+      // start it now.
+    } else if (!isIn(host.token)) {
+      host.cloned = true;
+      host.pending.clear();
+      await _persist();
+      _audit('clone', 'suspected', host: host);
+      throw _clonedError(host);
+    }
+    // Presenting the current token is fine: the computer may have missed
+    // or not saved the last answer. A copy doing this is caught when the
+    // other side uses its token.
+    final next = hexEncode(_random(16));
+    host.pending.add(next);
+    if (host.pending.length > _maxPendingTokens) host.pending.removeAt(0);
+    await _persist();
+    return next;
+  }
+
+  RpmError _clonedError(TrustedHost h) => RpmError(
+    ErrorCode.cloned,
+    'this phone blocked ${h.name}: its key was used from a copy of this '
+    "computer's files. Remove it on the phone and pair again",
+  );
 
   String? _lastCode;
 
@@ -491,24 +544,31 @@ class Keeper {
       relayIn = relay['h2k'] as String?;
       relayOut = relay['k2h'] as String?;
     }
+    final first = hexEncode(_random(16));
     final host = TrustedHost(
       pub: r.remoteStatic,
       name: hostName,
       pairedAt: now(),
       relayIn: relayIn,
       relayOut: relayOut,
+      pending: [first],
     );
     state.hosts[host.pubHex] = host;
     _audit('pair', 'approved', host: host);
     await _persist();
     await _hostsChanged();
     await ch.send(
-      okResponse(id, {'name': name, 'version': protocolVersion}).encode(),
+      okResponse(id, {
+        'name': name,
+        'version': protocolVersion,
+        'next': first,
+      }).encode(),
     );
     return (ch, host);
   }
 
   Future<void> _loop(SecureChannel ch, TrustedHost host) async {
+    var first = true;
     while (true) {
       final raw = await ch.receive(timeout: idleTimeout);
       final req = RpmMessage.decode(raw);
@@ -516,6 +576,18 @@ class Keeper {
       if (!state.hosts.containsKey(host.pubHex)) return;
       final id = req.json['id'];
       final op = req.json['op'];
+      String? next;
+      if (first) {
+        first = false;
+        try {
+          next = await _ratchet(host, req.json['tok']);
+        } on RpmError catch (e) {
+          await ch.send(errorResponse(id, e.code, e.message).encode());
+          return;
+        }
+      } else if (host.cloned) {
+        return;
+      }
       // Resolve the label before handling: delete removes the record.
       final eid = req.json['entry_id'];
       final label =
@@ -569,6 +641,7 @@ class Keeper {
           detail: ok ? null : (err is Map ? '${err['message']}' : null),
         );
       }
+      if (next != null) resp.json['next'] = next;
       final enc = resp.encode();
       try {
         await ch.send(enc);
@@ -1027,6 +1100,8 @@ class Keeper {
     }, code: prompt);
   }
 }
+
+bool _eqStr(String a, String b) => _eq(utf8.encode(a), utf8.encode(b));
 
 bool _eq(List<int> a, List<int> b) {
   if (a.length != b.length) return false;

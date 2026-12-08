@@ -4,14 +4,23 @@ import 'framing.dart';
 import 'noise.dart';
 import 'protocol.dart';
 
+/// Where the host keeps its session token (clone detection, see
+/// `TrustedHost.token`). [write] must be durable before it returns.
+abstract interface class SessionTokens {
+  String? read();
+  Future<void> write(String token);
+}
+
 /// Host-side request/response client over an established [SecureChannel].
 /// One request in flight at a time (the keeper handles them sequentially).
 class RpmClient {
   final SecureChannel channel;
+  final SessionTokens? tokens;
   int _id = 0;
+  bool _tokSent = false;
   Future<void> _lock = Future.value();
 
-  RpmClient(this.channel);
+  RpmClient(this.channel, {this.tokens});
 
   /// Connects as an already-paired host (Noise_IK).
   static Future<RpmClient> connect(
@@ -19,6 +28,7 @@ class RpmClient {
     required NoiseKeyPair hostKey,
     required Uint8List keeperPub,
     Duration timeout = const Duration(seconds: 15),
+    SessionTokens? tokens,
   }) async {
     return RpmClient(
       await clientHandshake(
@@ -27,6 +37,7 @@ class RpmClient {
         keeperPub: keeperPub,
         timeout: timeout,
       ),
+      tokens: tokens,
     );
   }
 
@@ -42,6 +53,7 @@ class RpmClient {
     Map<String, dynamic>? helloExtra,
     Duration timeout = const Duration(minutes: 2),
     void Function(String code)? onMatchCode,
+    SessionTokens? tokens,
   }) async {
     final c = RpmClient(
       await clientHandshake(
@@ -51,7 +63,10 @@ class RpmClient {
         psk: psk,
         pskFromCode: pskFromCode,
       ),
+      tokens: tokens,
     );
+    // pair_hello carries no token; its answer holds the first one.
+    c._tokSent = true;
     try {
       final r = await c.request(
         Op.pairHello,
@@ -77,8 +92,16 @@ class RpmClient {
   }) {
     final f = _lock.then((_) async {
       final id = ++_id;
+      // First request of the session carries the session token.
+      final tok = !_tokSent ? tokens?.read() : null;
+      _tokSent = true;
       await channel.send(
-        RpmMessage({'op': op, 'id': id, ...args}, body).encode(),
+        RpmMessage({
+          ...args,
+          'op': op,
+          'id': id,
+          'tok': ?tok,
+        }, body).encode(),
       );
       while (true) {
         final resp = RpmMessage.decode(await channel.receive(timeout: timeout));
@@ -92,6 +115,8 @@ class RpmClient {
           onMatchCode?.call(code);
           continue;
         }
+        final next = resp.json['next'];
+        if (next is String) await tokens?.write(next);
         return checkResponse(resp);
       }
     });
@@ -100,4 +125,14 @@ class RpmClient {
   }
 
   Future<void> close() => channel.close();
+}
+
+/// [SessionTokens] in memory (tests, demos).
+class MemoryTokens implements SessionTokens {
+  String? value;
+  MemoryTokens([this.value]);
+  @override
+  String? read() => value;
+  @override
+  Future<void> write(String token) async => value = token;
 }
