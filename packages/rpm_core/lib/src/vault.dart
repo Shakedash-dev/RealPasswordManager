@@ -31,7 +31,10 @@ class Prompt {
   final String hostName; // from pairing record, not from the request
   final String? hostNote; // untrusted free text from the host
 
-  const Prompt({
+  /// The random code the computer shows for this request, once issued.
+  String? code;
+
+  Prompt({
     required this.action,
     required this.label,
     required this.hostName,
@@ -51,7 +54,11 @@ class Prompt {
   };
 
   String get subtitle {
-    final b = StringBuffer('Requested by $hostName');
+    final b = StringBuffer(
+      code == null
+          ? 'Requested by $hostName'
+          : 'Code $code - check that $hostName shows the same',
+    );
     if (hostNote != null && hostNote!.isNotEmpty) {
       b.write(' - host says: "$hostNote"');
     }

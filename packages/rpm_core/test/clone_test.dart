@@ -159,8 +159,9 @@ void main() {
     );
   });
 
-  test('a lockout survives restarting the app; clearing it persists', () async {
-    final r = await Rig.create();
+  test('a lockout (when turned on) survives restarting the app', () async {
+    const limits = KeeperLimits(denialsBeforeLockout: 3);
+    final r = await Rig.create(limits: limits);
     final (hk, c) = await r.pairNewHost();
     final m = await c.createEntry({
       'type': 'password',
@@ -178,6 +179,7 @@ void main() {
     final again = await Rig.create(
       state: KeeperState.fromJson(jsonDecode(saved) as Map<String, dynamic>),
       vault: r.vault,
+      limits: limits,
     );
     again.clock.t = r.clock.t;
     expect(again.keeper.lockoutFor(hk.pub), isNotNull);

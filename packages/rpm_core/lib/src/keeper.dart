@@ -99,13 +99,15 @@ const _maxLabel = 200;
 const _maxNote = 200;
 
 /// Per-host limits against prompt spamming by a compromised computer.
+/// Owner's decision (Dec 2026): no lockout after denials by default
+/// ([denialsBeforeLockout] 0 = off) and a 10x looser flood guard.
 class KeeperLimits {
   final int promptsPerHostPerMinute;
   final int denialsBeforeLockout;
   final Duration lockout;
   const KeeperLimits({
-    this.promptsPerHostPerMinute = 10,
-    this.denialsBeforeLockout = 3,
+    this.promptsPerHostPerMinute = 100,
+    this.denialsBeforeLockout = 0,
     this.lockout = const Duration(minutes: 5),
   });
 }
@@ -300,6 +302,7 @@ class Keeper {
 
   /// Remaining lockout for [host], or null.
   Duration? lockoutFor(Uint8List hostPub) {
+    if (limits.denialsBeforeLockout <= 0) return null;
     final until = state.hosts[hexEncode(hostPub)]?.lockedUntil;
     if (until == null) return null;
     final d = until.difference(now());
@@ -310,7 +313,7 @@ class Keeper {
     final r = _hostRates.putIfAbsent(host.pubHex, _HostRate.new);
     final t = now();
     final until = host.lockedUntil;
-    if (until != null && t.isBefore(until)) {
+    if (limits.denialsBeforeLockout > 0 && until != null && t.isBefore(until)) {
       throw RpmError(
         ErrorCode.rateLimited,
         'too many denied requests; ${host.name} is paused for ${until.difference(t).inSeconds + 1}s',
@@ -329,18 +332,20 @@ class Keeper {
   /// Runs a prompting operation under the global prompt lock with host
   /// limits applied, and counts denials toward a lockout.
   ///
-  /// With [code], the user must first type the random code that is sent to
-  /// the computer (see [_codeGate]).
+  /// With [code], a random code is sent to the computer (see [_codeGate]):
+  /// typed on the phone if [typed], otherwise shown on the phone's prompt
+  /// for the user to compare.
   Future<T> _guarded<T>(
     TrustedHost host,
     EntryRecord? rec,
     Future<T> Function() f, {
     Prompt? code,
+    bool typed = true,
   }) => _exclusive(() async {
     _hostGate(host);
     if (rec != null) _rateCheck(rec);
     try {
-      if (code != null) await _codeGate(code, host);
+      if (code != null) await _codeGate(code, host, typed: typed);
       final v = await f();
       if (host.denials != 0) {
         host.denials = 0;
@@ -348,11 +353,13 @@ class Keeper {
       }
       return v;
     } on VaultDenied {
-      if (++host.denials >= limits.denialsBeforeLockout) {
-        host.denials = 0;
-        host.lockedUntil = now().add(limits.lockout);
+      if (limits.denialsBeforeLockout > 0) {
+        if (++host.denials >= limits.denialsBeforeLockout) {
+          host.denials = 0;
+          host.lockedUntil = now().add(limits.lockout);
+        }
+        await _persist();
       }
-      await _persist();
       rethrow;
     }
   });
@@ -417,15 +424,26 @@ class Keeper {
   /// the encrypted channel, and the user types it on the phone. A request
   /// injected by other software on the computer gets its own code, which is
   /// not the one on the user's screen, so the user cannot approve it by
-  /// accident. Wrong or cancelled = denied (counts toward the lockout).
-  Future<void> _codeGate(Prompt p, TrustedHost host) async {
+  /// accident. Wrong or cancelled = denied.
+  ///
+  /// Not [typed] (viewing a secret, owner's decision Dec 2026): the code is
+  /// put on the prompt instead ([Prompt.code]) and the user compares it with
+  /// the computer's screen before the fingerprint. Weaker: easy to approve
+  /// without looking.
+  Future<void> _codeGate(
+    Prompt p,
+    TrustedHost host, {
+    bool typed = true,
+  }) async {
     final digits = _random(requestCodeDigits);
     final code = digits.map((d) => '${d % 10}').join();
     // d % 10 over a byte is biased (256 = 25*10 + 6); reject and redraw.
-    if (digits.any((d) => d >= 250)) return _codeGate(p, host);
+    if (digits.any((d) => d >= 250)) return _codeGate(p, host, typed: typed);
     _lastCode = code;
     final send = Zone.current[#rpmSendCode] as Future<void> Function(String)?;
     await send?.call(code);
+    p.code = code;
+    if (!typed) return;
     for (var attempt = 1; attempt <= requestCodeAttempts; attempt++) {
       final typed = await ui.enterCode(p, attempt: attempt);
       if (typed == null) throw VaultDenied('cancelled');
@@ -941,10 +959,16 @@ class Keeper {
       hostName: host.name,
       hostNote: _note(j),
     );
-    return _guarded(host, rec, () async {
-      final dek = await _unwrapDek(rec, h, prompt);
-      return okResponse(id, {}, dek); // serve() wipes the body once sent
-    }, code: prompt);
+    return _guarded(
+      host,
+      rec,
+      () async {
+        final dek = await _unwrapDek(rec, h, prompt);
+        return okResponse(id, {}, dek); // serve() wipes the body once sent
+      },
+      code: prompt,
+      typed: false,
+    );
   }
 
   /// Phone-side display: the phone decrypts the blob and shows it; nothing
@@ -964,18 +988,24 @@ class Keeper {
       hostName: host.name,
       hostNote: _note(j),
     );
-    return _guarded(host, rec, () async {
-      final pt = await _decrypt(rec, h, blob, prompt);
-      try {
-        await ui.showSecret(prompt, pt);
-      } finally {
-        wipe(pt);
-      }
-      return okResponse(id, {
-        'shown_on_phone': true,
-        'release': releaseToWire(rec.policy.release),
-      });
-    }, code: prompt);
+    return _guarded(
+      host,
+      rec,
+      () async {
+        final pt = await _decrypt(rec, h, blob, prompt);
+        try {
+          await ui.showSecret(prompt, pt);
+        } finally {
+          wipe(pt);
+        }
+        return okResponse(id, {
+          'shown_on_phone': true,
+          'release': releaseToWire(rec.policy.release),
+        });
+      },
+      code: prompt,
+      typed: false,
+    );
   }
 
   /// Older entry, made before the recovery phrase existed: after approval,
@@ -1142,20 +1172,26 @@ class Keeper {
       hostName: host.name,
       hostNote: _note(j),
     );
-    return _guarded(host, rec, () async {
-      final pt = await _decrypt(rec, h, blob, prompt);
-      try {
-        final code = await totpAt(TotpParams.parseBytes(pt), now());
-        return okResponse(id, {
-          'code': code.code,
-          'valid_for': code.validForSeconds,
-        });
-      } on FormatException {
-        throw RpmError(ErrorCode.internal, 'stored TOTP secret unreadable');
-      } finally {
-        wipe(pt);
-      }
-    }, code: prompt);
+    return _guarded(
+      host,
+      rec,
+      () async {
+        final pt = await _decrypt(rec, h, blob, prompt);
+        try {
+          final code = await totpAt(TotpParams.parseBytes(pt), now());
+          return okResponse(id, {
+            'code': code.code,
+            'valid_for': code.validForSeconds,
+          });
+        } on FormatException {
+          throw RpmError(ErrorCode.internal, 'stored TOTP secret unreadable');
+        } finally {
+          wipe(pt);
+        }
+      },
+      code: prompt,
+      typed: false,
+    );
   }
 
   Future<RpmMessage> _delete(

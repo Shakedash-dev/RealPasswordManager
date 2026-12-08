@@ -131,8 +131,11 @@ class WaitingForPhone extends StatelessWidget {
                     const SizedBox(width: 18),
                     Expanded(
                       child: Text(
-                        'Type this code on the phone to approve. Only this '
-                        'screen shows it.',
+                        pending.typed
+                            ? 'Type this code on the phone to approve. Only '
+                                  'this screen shows it.'
+                            : 'Check that the phone shows the same code, then '
+                                  'approve with your fingerprint.',
                         style: t.bodyMedium,
                       ),
                     ),

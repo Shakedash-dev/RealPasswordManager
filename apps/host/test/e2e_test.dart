@@ -258,9 +258,11 @@ void main() {
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(out(r), 'correct horse battery staple');
     final p = vault.prompts.last;
-    // The terminal shows the code the phone made; the user typed it there.
-    expect(ui.typed.last, matches(RegExp(r'^\d{4}$')));
-    expect(r.stderr, contains('type ${ui.typed.last} on the phone'));
+    // The terminal shows the code the phone made; the phone's prompt shows
+    // the same one. Nothing typed to view (only the add was typed).
+    expect(p.code, matches(RegExp(r'^\d{4}$')));
+    expect(r.stderr, contains('the phone shows ${p.code}'));
+    expect(ui.typed, hasLength(1));
     expect(p.label, 'GitHub');
     expect(p.hostName, 'test-laptop');
     expect(p.hostNote, 'git push');
@@ -645,7 +647,7 @@ void main() {
         rec.alias,
         dek,
         BlobHeader.wrapAad(rec.id),
-        const Prompt(action: PromptAction.create, label: 'x', hostName: 'h'),
+        Prompt(action: PromptAction.create, label: 'x', hostName: 'h'),
       );
       keeper.state.entries[rec.idHex] = rec;
       HostStore(Directory(home)).addEntry(

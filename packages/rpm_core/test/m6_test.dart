@@ -190,6 +190,33 @@ void main() {
       },
     );
 
+    test('default: no lockout, 100 prompts a minute', () async {
+      final r = await _rig();
+      final (hk, c) = await r.pairNewHost();
+      final m = await c.createEntry({
+        'type': 'password',
+        'label': 'A',
+      }, body: b('pw'));
+      final req = {'entry_id': m.json['entry_id']};
+      r.approve = false;
+      for (var i = 0; i < 20; i++) {
+        await expectLater(
+          c.revealEntry(req, body: m.body),
+          rpmErr(ErrorCode.denied),
+        );
+      }
+      expect(r.keeper.lockoutFor(hk.pub), isNull);
+      r.approve = true;
+      for (var i = 0; i < 79; i++) {
+        await c.revealEntry(req, body: m.body);
+      }
+      await expectLater(
+        c.revealEntry(req, body: m.body),
+        rpmErr(ErrorCode.rateLimited),
+        reason: '1 add + 20 + 79 = 100 allowed, the 101st is not',
+      );
+    });
+
     test('an approval resets the denial count', () async {
       final r = await _rig(limits: const KeeperLimits(denialsBeforeLockout: 2));
       final (_, c) = await r.pairNewHost();
@@ -238,43 +265,36 @@ void main() {
   });
 
   group('typed code', () {
-    test(
-      'the phone makes a random code per request; the user types it',
-      () async {
-        final r = await _rig(
-          limits: const KeeperLimits(promptsPerHostPerMinute: 100),
-        );
-        final (_, c) = await r.pairNewHost();
-        expect(r.ui.codePrompts, isEmpty, reason: 'pairing: the QR proves it');
-        final hostCodes = <String>[];
-        final m = await c.createEntry(
-          {'type': 'password', 'label': 'A'},
-          body: b('pw'),
+    test('add types the code; viewing only shows it on the phone', () async {
+      final r = await _rig();
+      final (_, c) = await r.pairNewHost();
+      expect(r.ui.codePrompts, isEmpty, reason: 'pairing: the QR proves it');
+      final hostCodes = <String>[];
+      final m = await c.createEntry(
+        {'type': 'password', 'label': 'A'},
+        body: b('pw'),
+        onMatchCode: hostCodes.add,
+      );
+      expect(hostCodes.single, matches(RegExp(r'^\d{4}$')));
+      expect(r.ui.codePrompts.single.$1.action, PromptAction.create);
+      final seen = <String>{};
+      for (var i = 0; i < 10; i++) {
+        await c.revealEntry(
+          {'entry_id': m.json['entry_id']},
+          body: m.body,
           onMatchCode: hostCodes.add,
         );
-        expect(hostCodes.single, matches(RegExp(r'^\d{4}$')));
-        expect(r.ui.codePrompts.single.$1.action, PromptAction.create);
-        final seen = <String>{};
-        for (var i = 0; i < 10; i++) {
-          await c.revealEntry(
-            {'entry_id': m.json['entry_id']},
-            body: m.body,
-            onMatchCode: hostCodes.add,
-          );
-          // The phone never displays it: the user has to read it off the
-          // computer.
-          expect(
-            r.vault.prompts.last.subtitle,
-            isNot(contains(hostCodes.last)),
-          );
-          seen.add(hostCodes.last);
-        }
-        expect(seen.length, greaterThan(5));
-      },
-    );
+        // Owner's decision: no typing to view; the fingerprint prompt
+        // carries the code to compare.
+        expect(r.vault.prompts.last.subtitle, contains(hostCodes.last));
+        seen.add(hostCodes.last);
+      }
+      expect(r.ui.codePrompts, hasLength(1), reason: 'still only the add');
+      expect(seen.length, greaterThan(5));
+    });
 
     test(
-      'an injected request gets its own code; the one on screen fails',
+      'an injected view request shows a different code on the phone',
       () async {
         final r = await _rig();
         final (hk, c1) = await r.pairNewHost();
@@ -282,76 +302,63 @@ void main() {
           'type': 'password',
           'label': 'A',
         }, body: b('pw'));
-        // The user's own request: they see this code on their screen.
         String? onScreen;
         await c1.revealEntry(
           {'entry_id': m.json['entry_id']},
           body: m.body,
           onMatchCode: (x) => onScreen = x,
         );
-        final before = r.vault.prompts.length;
-        // Malware on the computer uses the same host key on its own channel.
         final evil = await r.session(hk);
-        String? evilCode;
-        r.ui.codeAnswer = (_, _) => onScreen;
+        r.approve = false; // the user sees the mismatch and cancels
         await expectLater(
-          evil.revealEntry(
-            {'entry_id': m.json['entry_id']},
-            body: m.body,
-            onMatchCode: (x) => evilCode = x,
-          ),
+          evil.revealEntry({'entry_id': m.json['entry_id']}, body: m.body),
           throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
         );
-        expect(evilCode, isNot(onScreen));
-        expect(r.vault.prompts.length, before, reason: 'no biometric, no DEK');
-        expect(r.ui.codePrompts.map((p) => p.$2).toList().sublist(2), [
-          1,
-          2,
-          3,
-        ]);
+        expect(r.vault.prompts.last.code, isNot(onScreen));
       },
     );
 
-    test(
-      'wrong then right works; cancel denies; misses count to lockout',
-      () async {
-        final log = <AuditEvent>[];
-        final r = await _rig(
-          log: log,
-          limits: const KeeperLimits(
-            promptsPerHostPerMinute: 100,
-            denialsBeforeLockout: 2,
-          ),
-        );
-        final (hk, c) = await r.pairNewHost();
-        final m = await c.createEntry({
-          'type': 'password',
-          'label': 'A',
-        }, body: b('pw'));
-        final req = {'entry_id': m.json['entry_id']};
-        r.ui.codeAnswer = (_, a) => a == 1 ? '0000x' : r.keeper.debugLastCode;
-        expect(
-          utf8.decode((await c.revealEntry(req, body: m.body)).body),
-          'pw',
-        );
+    test('an injected delete cannot reuse the code on screen', () async {
+      final r = await _rig();
+      final (hk, c1) = await r.pairNewHost();
+      final m = await c1.createEntry({
+        'type': 'password',
+        'label': 'A',
+      }, body: b('pw'));
+      final onScreen = r.keeper.debugLastCode;
+      final evil = await r.session(hk);
+      r.ui.codeAnswer = (_, _) => onScreen;
+      await expectLater(
+        evil.request(Op.delete, {'entry_id': m.json['entry_id']}),
+        throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
+      );
+      expect(r.keeper.state.entries, hasLength(1));
+      expect(r.ui.codePrompts.map((p) => p.$2).toList().sublist(1), [1, 2, 3]);
+    });
 
-        r.ui.codeAnswer = (_, _) => null;
-        await expectLater(
-          c.revealEntry(req, body: m.body),
-          throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
-        );
-        r.ui.codeAnswer = (_, _) => 'nope';
-        await expectLater(
-          c.revealEntry(req, body: m.body),
-          throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
-        );
-        expect(r.keeper.lockoutFor(hk.pub), isNotNull);
-        expect(
-          log.map((e) => '${e.action}:${e.outcome}'),
-          contains('code:wrong'),
-        );
-      },
-    );
+    test('wrong then right works; cancel denies; misses are logged', () async {
+      final log = <AuditEvent>[];
+      final r = await _rig(log: log);
+      final (_, c) = await r.pairNewHost();
+      Future<RpmMessage> add() =>
+          c.createEntry({'type': 'note', 'label': 'n'}, body: b('x'));
+      r.ui.codeAnswer = (_, a) => a == 1 ? '0000x' : r.keeper.debugLastCode;
+      await add();
+      r.ui.codeAnswer = (_, _) => null;
+      await expectLater(
+        add(),
+        throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
+      );
+      r.ui.codeAnswer = (_, _) => 'nope';
+      await expectLater(
+        add(),
+        throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
+      );
+      expect(
+        log.map((e) => '${e.action}:${e.outcome}'),
+        contains('code:wrong'),
+      );
+    });
 
     test('a host-sent code field changes nothing', () async {
       final r = await _rig();

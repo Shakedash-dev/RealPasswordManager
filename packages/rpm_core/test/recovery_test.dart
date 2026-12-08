@@ -30,7 +30,7 @@ Future<(String, Uint8List)> legacyEntry(
     rec.alias,
     dek,
     BlobHeader.wrapAad(rec.id),
-    const Prompt(action: PromptAction.create, label: 'x', hostName: 'h'),
+    Prompt(action: PromptAction.create, label: 'x', hostName: 'h'),
   );
   r.keeper.state.entries[rec.idHex] = rec;
   final blob = await sealBlob(

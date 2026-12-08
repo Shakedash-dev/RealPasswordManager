@@ -79,6 +79,7 @@ class Rig {
     KeeperState? state,
     SoftwareVault? vault,
     bool withPhrase = true,
+    KeeperLimits limits = const KeeperLimits(),
   }) async {
     final r = Rig();
     r.keeperKey = await NoiseKeyPair.generate();
@@ -90,6 +91,7 @@ class Rig {
       ui: r.ui,
       state: state,
       now: r.clock.call,
+      limits: limits,
       onStateChanged: (_) async => r.persisted++,
     );
     r.ui.codeSource = () => r.keeper.debugLastCode;

@@ -70,6 +70,8 @@ class Rig {
   SoftwareVault _vault() => SoftwareVault(
     approve: (p) async {
       prompts.add(p);
+      // The user compares the code and touches the sensor.
+      if (ui.typing > Duration.zero) await Future<void>.delayed(ui.typing);
       return approve && p.label != denyLabel;
     },
   );

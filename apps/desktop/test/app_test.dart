@@ -115,8 +115,14 @@ void main() {
     await t.tap(find.byKey(const Key('reveal')));
     await until(t, find.byKey(const Key('waiting-code')));
     final shown = t.widget<Text>(find.byKey(const Key('waiting-code'))).data;
+    expect(find.textContaining('phone shows the same code'), findsOneWidget);
     await until(t, find.byKey(const Key('revealed')));
-    expect(rig.ui.typed.last, shown);
+    expect(rig.prompts.last.code, shown, reason: 'phone showed the same');
+    expect(
+      rig.ui.typed,
+      hasLength(1),
+      reason: 'only the setup add was typed, not the view',
+    );
     expect(find.byKey(const Key('waiting')), findsNothing);
     expect(find.text('gh-Tr0ub4dor&3'), findsOneWidget);
 

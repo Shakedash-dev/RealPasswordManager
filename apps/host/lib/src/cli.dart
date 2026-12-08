@@ -403,7 +403,8 @@ Future<int> _add(RpmHost host, ArgResults c) async {
     tags: c['tag'] as List<String>,
     phoneOnly: c['phone-only'] == true,
     reason: c['reason'] as String?,
-    onMatchCode: (code) => waitingFor('Approve on ${host.phone!.name}', code),
+    onMatchCode: (code) =>
+        waitingFor('Approve on ${host.phone!.name}', code, typed: true),
   );
   stdout.writeln('Saved "$label" (${e.id.substring(0, 8)}).');
   // stderr: keeps `realpm add` output on stdout scriptable.
@@ -586,6 +587,7 @@ Future<int> _rm(RpmHost host, ArgResults c) async {
     onMatchCode: (code) => waitingFor(
       'Confirm deleting "${e.label}" on ${host.phone!.name}',
       code,
+      typed: true,
     ),
   );
   if (!onPhone) {
