@@ -1,5 +1,5 @@
-// End-to-end: the real compiled `rps` binary <-> an in-process keeper
-// (rps_core Keeper + SoftwareVault) through a local ntfy-compatible relay,
+// End-to-end: the real compiled `realpm` binary <-> an in-process keeper
+// (rpm_core Keeper + SoftwareVault) through a local ntfy-compatible relay,
 // using the same HTTP relay client as production.
 @Timeout(Duration(minutes: 5))
 library;
@@ -8,9 +8,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:rps_core/io.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_host/src/store.dart';
+import 'package:rpm_core/io.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_host/src/store.dart';
 import 'package:test/test.dart';
 
 class _Ui implements KeeperUi {
@@ -29,7 +29,7 @@ class _Ui implements KeeperUi {
 }
 
 late Directory tmp;
-late String rpsExe;
+late String rpmExe;
 
 String _mode(String path) =>
     (Process.runSync('stat', ['-c', '%a', path]).stdout as String).trim();
@@ -47,14 +47,14 @@ void main() {
   String? denyLabel; // the phone denies prompts for this label
 
   setUpAll(() async {
-    tmp = await Directory.systemTemp.createTemp('rps_e2e');
-    rpsExe = '${tmp.path}/rps';
+    tmp = await Directory.systemTemp.createTemp('rpm_e2e');
+    rpmExe = '${tmp.path}/rpm';
     final r = await Process.run(Platform.resolvedExecutable, [
       'compile',
       'exe',
-      'bin/rps.dart',
+      'bin/realpm.dart',
       '-o',
-      rpsExe,
+      rpmExe,
     ]);
     if (r.exitCode != 0) fail('compile failed: ${r.stdout}\n${r.stderr}');
   });
@@ -129,20 +129,20 @@ void main() {
     await listener.start();
   }
 
-  Future<ProcessResult> rps(
+  Future<ProcessResult> realpm(
     List<String> args, {
     String? stdinText,
     List<int>? stdinBytes,
-    String? rpsHome,
+    String? rpmHome,
     String? extraPath,
   }) async {
     final p = await Process.start(
-      rpsExe,
+      rpmExe,
       args,
       environment: {
-        'RPS_HOME': rpsHome ?? home,
-        'RPS_RELAY': relayServer.url,
-        'RPS_HANDSHAKE_MS': '1500',
+        'RPM_HOME': rpmHome ?? home,
+        'RPM_RELAY': relayServer.url,
+        'RPM_HANDSHAKE_MS': '1500',
         'PATH': [?extraPath, '/usr/bin', '/bin'].join(':'),
         'NO_COLOR': '1',
       },
@@ -158,19 +158,19 @@ void main() {
 
   String out(ProcessResult r) => utf8.decode(r.stdout as List<int>);
 
-  /// Runs `rps pair`, reads the code it prints, and lets the in-process
+  /// Runs `realpm pair`, reads the code it prints, and lets the in-process
   /// keeper "scan" it, as the phone app does.
   Future<ProcessResult> pairRun({
-    String? rpsHome,
+    String? rpmHome,
     String name = 'test-laptop',
     String? Function(String code)? scanned,
   }) async {
     final p = await Process.start(
-      rpsExe,
+      rpmExe,
       ['pair', '--name', name],
       environment: {
-        'RPS_HOME': rpsHome ?? home,
-        'RPS_RELAY': relayServer.url,
+        'RPM_HOME': rpmHome ?? home,
+        'RPM_RELAY': relayServer.url,
         'PATH': '/usr/bin:/bin',
         'NO_COLOR': '1',
       },
@@ -200,8 +200,8 @@ void main() {
     );
   }
 
-  Future<void> pair({String? rpsHome}) async {
-    final r = await pairRun(rpsHome: rpsHome);
+  Future<void> pair({String? rpmHome}) async {
+    final r = await pairRun(rpmHome: rpmHome);
     expect(r.exitCode, 0, reason: '${r.stderr}');
   }
 
@@ -213,13 +213,13 @@ void main() {
     expect(_mode(home), '700');
     expect(_mode('$home/host.json'), '600');
     expect(_mode('$home/keeper.json'), '600');
-    final ping = await rps(['ping']);
+    final ping = await realpm(['ping']);
     expect(out(ping), contains('Pixel reachable'));
   });
 
   test('add + ls + get password; host store holds no plaintext', () async {
     await pair();
-    var r = await rps([
+    var r = await realpm([
       'add',
       'GitHub',
       '--stdin',
@@ -229,7 +229,7 @@ void main() {
       'dev',
     ], stdinText: 'correct horse battery staple\n');
     expect(r.exitCode, 0, reason: '${r.stderr}');
-    r = await rps(['ls']);
+    r = await realpm(['ls']);
     expect(out(r), contains('GitHub'));
     expect(out(r), contains('github.com'));
     expect(out(r), isNot(contains('horse')));
@@ -244,7 +244,7 @@ void main() {
       );
       expect(_mode(f.path), '600', reason: f.path);
     }
-    r = await rps(['get', 'github', '--stdout', '--reason', 'git push']);
+    r = await realpm(['get', 'github', '--stdout', '--reason', 'git push']);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(out(r), 'correct horse battery staple');
     final p = vault.prompts.last;
@@ -255,15 +255,15 @@ void main() {
     expect(p.hostName, 'test-laptop');
     expect(p.hostNote, 'git push');
     // Duplicate label refused locally.
-    r = await rps(['add', 'GitHub', '--stdin'], stdinText: 'x');
+    r = await realpm(['add', 'GitHub', '--stdin'], stdinText: 'x');
     expect(r.exitCode, 64);
   });
 
   test('denied on phone: exit 3, nothing on stdout', () async {
     await pair();
-    await rps(['add', 'A', '--stdin'], stdinText: 'pw');
+    await realpm(['add', 'A', '--stdin'], stdinText: 'pw');
     approve = false;
-    final r = await rps(['get', 'A', '--stdout']);
+    final r = await realpm(['get', 'A', '--stdout']);
     expect(r.exitCode, 3);
     expect(out(r), isEmpty);
     expect(r.stderr, contains('denied'));
@@ -273,15 +273,21 @@ void main() {
     await pair();
     const seed =
         'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8';
-    var r = await rps(['add', 'AWS', '-t', 'totp', '--stdin'], stdinText: seed);
+    var r = await realpm([
+      'add',
+      'AWS',
+      '-t',
+      'totp',
+      '--stdin',
+    ], stdinText: seed);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     final before = await totpAt(TotpParams.parse(seed), DateTime.now());
-    r = await rps(['totp', 'AWS']);
+    r = await realpm(['totp', 'AWS']);
     final after = await totpAt(TotpParams.parse(seed), DateTime.now());
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect([before.code, after.code], contains(out(r).trim()));
     expect(out(r), isNot(contains('GEZD')));
-    r = await rps(['get', 'AWS', '--stdout']);
+    r = await realpm(['get', 'AWS', '--stdout']);
     expect(r.exitCode, 64);
   });
 
@@ -289,7 +295,7 @@ void main() {
     'seed phrase is phone-only: shown on phone, never on host stdout',
     () async {
       await pair();
-      var r = await rps([
+      var r = await realpm([
         'add',
         'Wallet',
         '-t',
@@ -297,9 +303,9 @@ void main() {
         '--stdin',
       ], stdinText: 'abandon ability able about');
       expect(r.exitCode, 0, reason: '${r.stderr}');
-      r = await rps(['ls']);
+      r = await realpm(['ls']);
       expect(out(r), contains('phone-only'));
-      r = await rps(['get', 'Wallet', '--stdout']);
+      r = await realpm(['get', 'Wallet', '--stdout']);
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect(out(r), isNot(contains('abandon')));
       expect(out(r), contains('Shown on Pixel'));
@@ -311,14 +317,14 @@ void main() {
     await pair();
     final src = File('$home/../src.bin')
       ..writeAsBytesSync(List.generate(200000, (i) => (i * 13) & 0xff));
-    var r = await rps(['add', 'disk.img', '-t', 'file', '--file', src.path]);
+    var r = await realpm(['add', 'disk.img', '-t', 'file', '--file', src.path]);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     final dst = '$home/../dst.bin';
-    r = await rps(['get', 'disk.img', '--out', dst]);
+    r = await realpm(['get', 'disk.img', '--out', dst]);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(File(dst).readAsBytesSync(), src.readAsBytesSync());
     expect(_mode(dst), '600');
-    r = await rps(['get', 'disk.img', '--out', dst]);
+    r = await realpm(['get', 'disk.img', '--out', dst]);
     expect(r.exitCode, 1);
     expect(r.stderr, contains('exists'));
     File(dst).deleteSync();
@@ -327,12 +333,12 @@ void main() {
 
   test('show prints on the computer; --show-on-phone on the phone', () async {
     await pair();
-    await rps(['add', 'A', '--stdin'], stdinText: 'pw');
-    var r = await rps(['show', 'A']);
+    await realpm(['add', 'A', '--stdin'], stdinText: 'pw');
+    var r = await realpm(['show', 'A']);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(out(r), 'pw\n'); // not a terminal: plain, like get --stdout
     expect(ui.shown, isEmpty);
-    r = await rps(['show', 'A', '--show-on-phone']);
+    r = await realpm(['show', 'A', '--show-on-phone']);
     expect(r.exitCode, 0);
     expect(out(r), isNot(contains('pw')));
     expect(ui.shown.single, 'pw');
@@ -340,19 +346,24 @@ void main() {
 
   test('show: phone-only and TOTP seeds still go to the phone', () async {
     await pair();
-    await rps(['add', 'Seed', '--stdin', '--phone-only'], stdinText: 'a b c');
-    var r = await rps(['show', 'Seed']);
+    await realpm([
+      'add',
+      'Seed',
+      '--stdin',
+      '--phone-only',
+    ], stdinText: 'a b c');
+    var r = await realpm(['show', 'Seed']);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(out(r), isNot(contains('a b c')));
     expect(ui.shown.last, 'a b c');
-    await rps([
+    await realpm([
       'add',
       'T',
       '--type',
       'totp',
       '--stdin',
     ], stdinText: 'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ');
-    r = await rps(['show', 'T']);
+    r = await realpm(['show', 'T']);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(out(r), isNot(contains('GEZDG')));
     expect(ui.shown.last, contains('GEZDG'));
@@ -360,45 +371,45 @@ void main() {
 
   test('rm: confirmed on phone, removed locally', () async {
     await pair();
-    await rps(['add', 'A', '--stdin'], stdinText: 'pw');
+    await realpm(['add', 'A', '--stdin'], stdinText: 'pw');
     final id = keeper.state.entries.keys.single;
-    var r = await rps(['rm', 'A']);
+    var r = await realpm(['rm', 'A']);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(ui.confirms.last.action, PromptAction.delete);
     expect(keeper.state.entries, isEmpty);
-    expect(File('$home/blobs/$id.rpsblob').existsSync(), isFalse);
-    r = await rps(['ls']);
+    expect(File('$home/blobs/$id.rpmblob').existsSync(), isFalse);
+    r = await realpm(['ls']);
     expect(out(r), contains('No entries'));
   });
 
   test('tampered blob on disk is rejected', () async {
     await pair();
-    await rps(['add', 'A', '--stdin'], stdinText: 'pw');
+    await realpm(['add', 'A', '--stdin'], stdinText: 'pw');
     final id = keeper.state.entries.keys.single;
-    final f = File('$home/blobs/$id.rpsblob');
+    final f = File('$home/blobs/$id.rpmblob');
     final b = f.readAsBytesSync()..[f.lengthSync() - 1] ^= 1;
     f.writeAsBytesSync(b);
-    final r = await rps(['get', 'A', '--stdout']);
+    final r = await realpm(['get', 'A', '--stdout']);
     expect(r.exitCode, 1);
     expect(out(r), isEmpty);
     expect(r.stderr, contains('tampered'));
   });
 
   test('not paired / keeper down / unknown host key', () async {
-    var r = await rps(['ping']);
+    var r = await realpm(['ping']);
     expect(r.exitCode, 4);
     await pair();
     // Another host that only copied keeper.json (no pairing) gets no answer:
     // the keeper drops unknown host keys before replying.
     final other = (await tmp.createTemp('other')).path;
     File('$home/keeper.json').copySync('$other/keeper.json');
-    r = await rps(['ping'], rpsHome: other);
+    r = await realpm(['ping'], rpmHome: other);
     expect(r.exitCode, 1);
     expect(r.stderr, contains('did not answer'));
     expect(ui.confirms, hasLength(1)); // only the pairing
     // Keeper down.
     await keeperDown();
-    r = await rps(['ping']);
+    r = await realpm(['ping']);
     expect(r.exitCode, 1);
     expect(r.stderr, contains('did not answer'));
   });
@@ -413,7 +424,7 @@ void main() {
       expect(o, contains('Paired with Pixel'));
       final k = jsonDecode(File('$home/keeper.json').readAsStringSync());
       expect(k['relay'], relayServer.url);
-      expect(k['h2k'], matches(RegExp(r'^rps-[a-z2-7]{26}$')));
+      expect(k['h2k'], matches(RegExp(r'^rpm-[a-z2-7]{26}$')));
       expect(keeper.state.hosts.values.single.relayIn, k['h2k']);
       expect(r.stderr, contains('Confirm "test-laptop" on the phone'));
     },
@@ -421,11 +432,11 @@ void main() {
 
   test('pair: phone with a different code never pairs', () async {
     final p = Process.start(
-      rpsExe,
+      rpmExe,
       ['pair'],
       environment: {
-        'RPS_HOME': home,
-        'RPS_RELAY': relayServer.url,
+        'RPM_HOME': home,
+        'RPM_RELAY': relayServer.url,
         'PATH': '/usr/bin:/bin',
         'NO_COLOR': '1',
       },
@@ -461,19 +472,19 @@ void main() {
           'addr': '10.0.0.1:7787',
         }),
       );
-    final r = await rps(['ping']);
+    final r = await realpm(['ping']);
     expect(r.exitCode, 4);
-    expect(r.stderr, contains('Run `rps pair` again'));
+    expect(r.stderr, contains('Run `realpm pair` again'));
   });
 
   test('stolen host store without phone approval yields nothing', () async {
     await pair();
-    await rps(['add', 'Bank', '--stdin'], stdinText: 'bank-pw');
+    await realpm(['add', 'Bank', '--stdin'], stdinText: 'bank-pw');
     // Attacker copies the entire host store (host key included).
     final loot = (await tmp.createTemp('loot')).path;
     await Process.run('cp', ['-a', '$home/.', loot]);
     approve = false;
-    final r = await rps(['get', 'Bank', '--stdout'], rpsHome: loot);
+    final r = await realpm(['get', 'Bank', '--stdout'], rpmHome: loot);
     expect(r.exitCode, 3);
     expect(out(r), isEmpty);
     // The prompt the user saw names the entry from the phone registry.
@@ -482,8 +493,8 @@ void main() {
 
   test('lost computer: backup, new computer, pair, everything opens', () async {
     await pair();
-    await rps(['add', 'GitHub', '--stdin'], stdinText: 'gh-pw');
-    var r = await rps([
+    await realpm(['add', 'GitHub', '--stdin'], stdinText: 'gh-pw');
+    var r = await realpm([
       'add',
       'Wallet',
       '--stdin',
@@ -491,7 +502,7 @@ void main() {
     ], stdinText: 'abandon art');
     expect(r.stderr, contains('Not in a backup yet'));
     final bak = '${tmp.path}/bak-${DateTime.now().microsecondsSinceEpoch}';
-    r = await rps(['backup', bak]);
+    r = await realpm(['backup', bak]);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(out(r), contains('Wrote 2 entries'));
     expect(_mode(bak), '600');
@@ -502,43 +513,47 @@ void main() {
         (jsonDecode(File('$home/host.json').readAsStringSync()) as Map)['priv']
             as String;
     expect(text, isNot(contains(hostKey)), reason: 'no computer identity');
-    expect((await rps(['backup', bak])).exitCode, 64, reason: 'no overwrite');
+    expect(
+      (await realpm(['backup', bak])).exitCode,
+      64,
+      reason: 'no overwrite',
+    );
 
     // Computer smashed. New computer, the backup copied onto it.
     final home2 = (await tmp.createTemp('home2')).path;
-    r = await rps(['restore-backup', bak], rpsHome: home2);
+    r = await realpm(['restore-backup', bak], rpmHome: home2);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(out(r), contains('Restored 2 entries'));
-    r = await rps(['get', 'GitHub', '--stdout'], rpsHome: home2);
+    r = await realpm(['get', 'GitHub', '--stdout'], rpmHome: home2);
     expect(r.exitCode, 4, reason: 'not paired yet: the backup cannot talk');
-    await pair(rpsHome: home2);
-    r = await rps(['get', 'GitHub', '--stdout'], rpsHome: home2);
+    await pair(rpmHome: home2);
+    r = await realpm(['get', 'GitHub', '--stdout'], rpmHome: home2);
     expect(out(r), 'gh-pw');
-    r = await rps(['show', 'Wallet'], rpsHome: home2);
+    r = await realpm(['show', 'Wallet'], rpmHome: home2);
     expect(ui.shown.last, 'abandon art');
     // Only into an empty store.
-    expect((await rps(['restore-backup', bak], rpsHome: home2)).exitCode, 1);
+    expect((await realpm(['restore-backup', bak], rpmHome: home2)).exitCode, 1);
   });
 
   test(
-    'lost phone: phrase on a new phone, rps restore, everything opens',
+    'lost phone: phrase on a new phone, realpm restore, everything opens',
     () async {
       await pair();
-      await rps(['add', 'GitHub', '--stdin'], stdinText: 'gh-pw');
-      await rps([
+      await realpm(['add', 'GitHub', '--stdin'], stdinText: 'gh-pw');
+      await realpm([
         'add',
         'AWS',
         '-t',
         'totp',
         '--stdin',
       ], stdinText: 'otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
-      await rps([
+      await realpm([
         'add',
         'Wallet',
         '--stdin',
         '--phone-only',
       ], stdinText: 'abandon art');
-      await rps(
+      await realpm(
         ['add', 'img', '-t', 'file', '--stdin'],
         stdinBytes: [0, 1, 255],
       );
@@ -546,14 +561,17 @@ void main() {
       // A new phone that was NOT restored cannot take the entries.
       await newPhone();
       await pair();
-      var r = await rps(['restore']);
+      var r = await realpm(['restore']);
       expect(r.exitCode, 1);
       expect(r.stderr, contains('not restoring'));
 
       await newPhone(restoreFrom: phrase);
       await pair();
-      expect(out(await rps(['ping'])), contains('waiting for `rps restore`'));
-      r = await rps(['restore']);
+      expect(
+        out(await realpm(['ping'])),
+        contains('waiting for `realpm restore`'),
+      );
+      r = await realpm(['restore']);
       expect(r.exitCode, 0, reason: '${out(r)}${r.stderr}');
       expect(out(r), contains('Restored 4 of 4'));
       expect(vault.prompts.map((p) => p.label), [
@@ -563,13 +581,13 @@ void main() {
         'img',
       ]);
       keeper.endRestore();
-      r = await rps(['get', 'GitHub', '--stdout']);
+      r = await realpm(['get', 'GitHub', '--stdout']);
       expect(out(r), 'gh-pw');
-      r = await rps(['get', 'img', '--stdout']);
+      r = await realpm(['get', 'img', '--stdout']);
       expect(r.stdout, [0, 1, 255]);
-      r = await rps(['totp', 'AWS']);
+      r = await realpm(['totp', 'AWS']);
       expect(out(r), matches(RegExp(r'\d{6}')));
-      await rps(['show', 'Wallet']);
+      await realpm(['show', 'Wallet']);
       expect(ui.shown.last, 'abandon art');
       // Running it again is harmless.
       keeper.endRestore();
@@ -613,24 +631,24 @@ void main() {
           plaintext: Uint8List.fromList(utf8.encode('old-pw')),
         ),
       );
-      expect(out(await rps(['ls'])), contains('NO RECOVERY'));
+      expect(out(await realpm(['ls'])), contains('NO RECOVERY'));
       final bak = '${tmp.path}/b-${DateTime.now().microsecondsSinceEpoch}';
-      expect(out(await rps(['backup', bak])), contains('Not covered'));
-      var r = await rps(['add-recovery']);
+      expect(out(await realpm(['backup', bak])), contains('Not covered'));
+      var r = await realpm(['add-recovery']);
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect(out(r), contains('covered: Legacy'));
       expect(vault.prompts.last.action, PromptAction.addRecovery);
-      expect(out(await rps(['ls'])), isNot(contains('NO RECOVERY')));
+      expect(out(await realpm(['ls'])), isNot(contains('NO RECOVERY')));
       expect(
-        out(await rps(['add-recovery'])),
+        out(await realpm(['add-recovery'])),
         contains('Every entry is covered'),
       );
 
       await newPhone(restoreFrom: phrase);
       await pair();
-      r = await rps(['restore']);
+      r = await realpm(['restore']);
       expect(out(r), contains('Restored 1 of 1'));
-      expect(out(await rps(['get', 'Legacy', '--stdout'])), 'old-pw');
+      expect(out(await realpm(['get', 'Legacy', '--stdout'])), 'old-pw');
     },
   );
 
@@ -661,35 +679,38 @@ void main() {
         'Token': 'raw-bytes',
       };
       for (final a in added) {
-        final r = await rps(['add', ...a], stdinText: secrets[a.first]);
+        final r = await realpm(['add', ...a], stdinText: secrets[a.first]);
         expect(r.exitCode, 0, reason: '${a.first}: ${r.stderr}');
       }
       final bak = '${tmp.path}/w-${DateTime.now().microsecondsSinceEpoch}';
-      expect((await rps(['backup', bak])).exitCode, 0);
+      expect((await realpm(['backup', bak])).exitCode, 0);
 
       // Both devices gone. Left: the phrase (words) and the backup file.
       final words = (await phrase.words()).join(' ');
       final home2 = (await tmp.createTemp('home-new')).path;
-      expect((await rps(['restore-backup', bak], rpsHome: home2)).exitCode, 0);
+      expect(
+        (await realpm(['restore-backup', bak], rpmHome: home2)).exitCode,
+        0,
+      );
       await newPhone(
         restoreFrom: await RecoveryPhrase.parse(words.toUpperCase()),
       );
-      await pair(rpsHome: home2);
+      await pair(rpmHome: home2);
 
       // Interrupted: the user denies one prompt halfway. Nothing is lost,
       // running it again carries on.
       denyLabel = 'Notes';
-      var r = await rps(['restore'], rpsHome: home2);
+      var r = await realpm(['restore'], rpmHome: home2);
       expect(r.exitCode, 3, reason: '${out(r)}${r.stderr}');
       expect(out(r), contains('restored: AWS'));
       denyLabel = null;
       // The app is killed mid-restore: the session is gone with it.
       await restartPhone();
-      r = await rps(['restore'], rpsHome: home2);
+      r = await realpm(['restore'], rpmHome: home2);
       expect(r.stderr, contains('not restoring'));
       // The user types the phrase again.
       await keeper.beginRestore(await phrase.keyPair());
-      r = await rps(['restore'], rpsHome: home2);
+      r = await realpm(['restore'], rpmHome: home2);
       expect(r.exitCode, 0, reason: '${out(r)}${r.stderr}');
       expect(out(r), contains('already there: GitHub'));
       expect(out(r), contains('Restored 4 of 7'));
@@ -699,19 +720,19 @@ void main() {
       await restartPhone();
       Future<void> checkAll(String h) async {
         expect(
-          out(await rps(['get', 'GitHub', '--stdout'], rpsHome: h)),
+          out(await realpm(['get', 'GitHub', '--stdout'], rpmHome: h)),
           'gh-pw',
         );
         for (final n in ['Notes', 'Token']) {
           expect(
-            out(await rps(['get', n, '--stdout'], rpsHome: h)),
+            out(await realpm(['get', n, '--stdout'], rpmHome: h)),
             secrets[n],
             reason: n,
           );
         }
-        final f = await rps(['get', 'Archive', '--stdout'], rpsHome: h);
+        final f = await realpm(['get', 'Archive', '--stdout'], rpmHome: h);
         expect(f.stdout, big, reason: 'large multi-chunk file');
-        final t = out(await rps(['totp', 'AWS'], rpsHome: h));
+        final t = out(await realpm(['totp', 'AWS'], rpmHome: h));
         expect(t, matches(RegExp(r'^\d{6}')));
         // Same seed as before the loss: the code matches one computed here
         // from it for the windows around now.
@@ -723,36 +744,43 @@ void main() {
         };
         expect(valid, contains(t.substring(0, 6)));
         // Phone-only stayed phone-only.
-        final b = await rps(['get', 'Bank', '--stdout'], rpsHome: h);
+        final b = await realpm(['get', 'Bank', '--stdout'], rpmHome: h);
         expect(out(b), isNot(contains('bank-pw')));
         expect(out(b), contains('Shown on'));
         expect(ui.shown.last, 'bank-pw');
-        await rps(['show', 'Ledger'], rpsHome: h);
+        await realpm(['show', 'Ledger'], rpmHome: h);
         expect(ui.shown.last, 'abandon ability able about');
       }
 
       await checkAll(home2);
       // A secret added on the new phone is covered by the same phrase.
-      r = await rps(['add', 'New', '--stdin'], rpsHome: home2, stdinText: 'n');
+      r = await realpm(
+        ['add', 'New', '--stdin'],
+        rpmHome: home2,
+        stdinText: 'n',
+      );
       expect(r.exitCode, 0, reason: '${r.stderr}');
       expect(
-        out(await rps(['ls'], rpsHome: home2)),
+        out(await realpm(['ls'], rpmHome: home2)),
         isNot(contains('NO RECOVERY')),
       );
 
       // And again: this phone lost too. A third phone, same phrase.
       await newPhone(restoreFrom: phrase);
-      await pair(rpsHome: home2);
-      r = await rps(['restore'], rpsHome: home2);
+      await pair(rpmHome: home2);
+      r = await realpm(['restore'], rpmHome: home2);
       expect(out(r), contains('Restored 8 of 8'));
       keeper.endRestore();
       await checkAll(home2);
-      expect(out(await rps(['get', 'New', '--stdout'], rpsHome: home2)), 'n');
+      expect(
+        out(await realpm(['get', 'New', '--stdout'], rpmHome: home2)),
+        'n',
+      );
 
       // A wrong phrase opens nothing.
       await newPhone(restoreFrom: RecoveryPhrase.generate());
-      await pair(rpsHome: home2);
-      r = await rps(['restore'], rpsHome: home2);
+      await pair(rpmHome: home2);
+      r = await realpm(['restore'], rpmHome: home2);
       expect(out(r), contains('Restored 0 of 8'));
       expect(vault.prompts, isEmpty, reason: 'checked before any prompt');
     },
@@ -762,18 +790,18 @@ void main() {
   test('a phone without a recovery phrase refuses new entries', () async {
     await newPhone();
     await pair();
-    final r = await rps(['add', 'X', '--stdin'], stdinText: 'x');
+    final r = await realpm(['add', 'X', '--stdin'], stdinText: 'x');
     expect(r.exitCode, 1);
     expect(r.stderr, contains('set up the recovery phrase on the phone'));
-    expect(out(await rps(['ping'])), contains('not set up yet'));
+    expect(out(await realpm(['ping'])), contains('not set up yet'));
   });
 
   test('usage errors', () async {
-    expect((await rps([])).exitCode, 64);
-    expect((await rps(['bogus'])).exitCode, 64);
-    expect((await rps(['--help'])).exitCode, 0);
+    expect((await realpm([])).exitCode, 64);
+    expect((await realpm(['bogus'])).exitCode, 64);
+    expect((await realpm(['--help'])).exitCode, 0);
     await pair();
-    expect((await rps(['get', 'nope', '--stdout'])).exitCode, 1);
-    expect((await rps(['add', 'x', '--stdin'], stdinText: '')).exitCode, 64);
+    expect((await realpm(['get', 'nope', '--stdout'])).exitCode, 1);
+    expect((await realpm(['add', 'x', '--stdin'], stdinText: '')).exitCode, 64);
   });
 }

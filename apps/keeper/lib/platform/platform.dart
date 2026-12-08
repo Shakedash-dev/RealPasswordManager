@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 /// Everything the keeper needs from the OS that is not the per-entry vault.
 /// Android: [AndroidKeeperPlatform]. Tests: a fake.

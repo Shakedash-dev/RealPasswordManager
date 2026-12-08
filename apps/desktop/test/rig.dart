@@ -1,14 +1,14 @@
-// A real phone stand-in for desktop tests: rps_core Keeper + SoftwareVault
-// behind a local ntfy-compatible relay, the same pieces the `rps` e2e tests
+// A real phone stand-in for desktop tests: rpm_core Keeper + SoftwareVault
+// behind a local ntfy-compatible relay, the same pieces the `realpm` e2e tests
 // use. The desktop controller talks to it over loopback HTTP.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:rps_core/io.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_desktop/controller.dart';
-import 'package:rps_host/rps_host.dart';
+import 'package:rpm_core/io.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_desktop/controller.dart';
+import 'package:rpm_host/rpm_host.dart';
 
 class RigUi implements KeeperUi {
   bool confirmAnswer = true;
@@ -43,7 +43,7 @@ class Rig {
   Rig._(this.tmp, this.relay);
 
   static Future<Rig> start() async {
-    final tmp = await Directory.systemTemp.createTemp('rps_desktop');
+    final tmp = await Directory.systemTemp.createTemp('rpm_desktop');
     final relay = await FakeNtfyServer.start(maxBody: 1 << 20);
     final r = Rig._(tmp, relay);
     r.phrase = RecoveryPhrase.generate();
@@ -81,7 +81,7 @@ class Rig {
 
   /// A controller on a new store in [name] under the rig's temp folder.
   DesktopController controller([String name = 'home']) => DesktopController(
-    RpsHost(HostStore(Directory("${tmp.path}/$name")), relay: relay.url),
+    RpmHost(HostStore(Directory("${tmp.path}/$name")), relay: relay.url),
   );
 
   /// Pairs [c] with the current phone, as the QR scan would.

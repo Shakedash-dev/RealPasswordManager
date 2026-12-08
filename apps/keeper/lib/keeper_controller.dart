@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:rps_core/io.dart';
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_core/io.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 import 'platform/platform.dart';
 
@@ -89,7 +89,7 @@ class KeeperController extends ChangeNotifier {
         state: state,
         onStateChanged: _save,
         onAudit: _onAudit,
-        onInternalError: (e, st) => debugPrint('RPS internal error: $e\n$st'),
+        onInternalError: (e, st) => debugPrint('RPM internal error: $e\n$st'),
       );
       await start();
     } catch (e) {
@@ -164,7 +164,7 @@ class KeeperController extends ChangeNotifier {
   }
 
   /// New phone: the user typed the phrase. Opens a restore session (key in
-  /// memory only, 30 minutes) for `rps restore` on the computer. Throws
+  /// memory only, 30 minutes) for `realpm restore` on the computer. Throws
   /// [PhraseException] for typos, [StateError] if this phone already has a
   /// different phrase.
   Future<void> restoreFromPhrase(String words) async {

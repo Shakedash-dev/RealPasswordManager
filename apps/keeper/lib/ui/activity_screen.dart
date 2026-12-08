@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 import '../keeper_controller.dart';
 

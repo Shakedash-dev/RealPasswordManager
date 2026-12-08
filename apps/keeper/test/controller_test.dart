@@ -3,9 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rps_core/io.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_keeper/keeper_controller.dart';
+import 'package:rpm_core/io.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_keeper/keeper_controller.dart';
 
 import 'fakes.dart';
 import 'relay_host.dart';
@@ -163,7 +163,7 @@ void main() {
           'type': 'password',
           'label': 'G',
         }, body: Uint8List.fromList(utf8.encode('pw'))),
-        throwsA(isA<RpsError>().having((e) => e.code, 'code', 'policy')),
+        throwsA(isA<RpmError>().having((e) => e.code, 'code', 'policy')),
         reason: 'no secrets before the phrase exists',
       );
       final phrase = c.newPhrase();
@@ -237,7 +237,7 @@ void main() {
     expect(c.online, isTrue);
     await expectLater(c.pairWithCode('not a code'), throwsFormatException);
     await expectLater(
-      c.pairWithCode('rps2:${PairInvite.generate().code}@ftp://x'),
+      c.pairWithCode('rpm2:${PairInvite.generate().code}@ftp://x'),
       throwsFormatException,
     );
     await c.stop();

@@ -4,9 +4,9 @@ import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_host/rps_host.dart';
-import 'package:rps_ui/rps_ui.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_host/rpm_host.dart';
+import 'package:rpm_ui/rpm_ui.dart';
 
 import '../controller.dart';
 import '../generator.dart';
@@ -326,7 +326,7 @@ class _AddDialogState extends State<AddDialog> {
             autocorrect: false,
             enableSuggestions: false,
             style: _type == SecretType.seedPhrase
-                ? Rps.w(Rps.mono, 15, 500)
+                ? Rpm.w(Rpm.mono, 15, 500)
                 : null,
             decoration: InputDecoration(
               labelText: _type == SecretType.note
@@ -371,7 +371,7 @@ class _AddDialogState extends State<AddDialog> {
             obscureText: _obscure,
             autocorrect: false,
             enableSuggestions: false,
-            style: Rps.w(Rps.mono, 16, 500),
+            style: Rpm.w(Rpm.mono, 16, 500),
             decoration: InputDecoration(
               labelText: 'Password',
               border: const OutlineInputBorder(),

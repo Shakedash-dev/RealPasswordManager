@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_ui/rps_ui.dart';
+import 'package:rpm_ui/rpm_ui.dart';
 
 import 'keeper_controller.dart';
 import 'platform/android.dart';
@@ -8,7 +8,7 @@ import 'ui/ui_bridge.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
 
-/// Runs in an engine owned by the Application (see RpsApplication.kt), so the
+/// Runs in an engine owned by the Application (see RpmApplication.kt), so the
 /// listener keeps running while the activity is gone; the foreground service
 /// keeps the process alive.
 Future<void> main() async {
@@ -33,10 +33,10 @@ class KeeperApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'RPS Keeper',
+      title: 'RPM Keeper',
       navigatorKey: navigatorKey,
-      theme: Rps.theme(Brightness.light),
-      darkTheme: Rps.theme(Brightness.dark),
+      theme: Rpm.theme(Brightness.light),
+      darkTheme: Rpm.theme(Brightness.dark),
       home: HomeScreen(
         controller: controller,
         activePrompt: vault.activePrompt,

@@ -1,6 +1,6 @@
 .dart_tool/
 build/
 pubspec.lock
-*.rpsblob
+*.rpmblob
 .packages
 dist/

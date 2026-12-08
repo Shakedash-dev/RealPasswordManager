@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_host/rps_host.dart';
-import 'package:rps_ui/rps_ui.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_host/rpm_host.dart';
+import 'package:rpm_ui/rpm_ui.dart';
 
 import '../controller.dart';
 import 'widgets.dart';
@@ -66,7 +66,7 @@ class _PairViewState extends State<PairView> {
   Future<void> _restoreBackup() async {
     final f = await openFile(
       acceptedTypeGroups: const [
-        XTypeGroup(label: 'RPS backup', extensions: ['rpsbackup', 'json']),
+        XTypeGroup(label: 'RPM backup', extensions: ['rpmbackup', 'json']),
         XTypeGroup(label: 'Any file'),
       ],
     );
@@ -97,7 +97,7 @@ class _PairViewState extends State<PairView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const RpsLockup(size: 30),
+                    const RpmLockup(size: 30),
                     const SizedBox(height: 28),
                     Text('Pair your phone', style: t.displaySmall),
                     const SizedBox(height: 14),
@@ -112,7 +112,7 @@ class _PairViewState extends State<PairView> {
                     ),
                     const SizedBox(height: 22),
                     for (final (i, s) in [
-                      'Install RPS Keeper on your Android phone and finish its recovery phrase setup.',
+                      'Install RPM Keeper on your Android phone and finish its recovery phrase setup.',
                       'Tap "Pair computer" in the app.',
                       'Scan the code, then confirm this computer\'s name on the phone.',
                     ].indexed)
@@ -126,13 +126,13 @@ class _PairViewState extends State<PairView> {
                               height: 26,
                               alignment: Alignment.center,
                               decoration: const BoxDecoration(
-                                color: Rps.cobalt,
+                                color: Rpm.cobalt,
                                 shape: BoxShape.circle,
                               ),
                               child: Text(
                                 '${i + 1}',
-                                style: Rps.w(
-                                  Rps.text,
+                                style: Rpm.w(
+                                  Rpm.text,
                                   13,
                                   700,
                                   color: Colors.white,
@@ -220,7 +220,7 @@ class _PairViewState extends State<PairView> {
                           SelectableText(
                             p.code,
                             key: const Key('pair-code'),
-                            style: Rps.code(22),
+                            style: Rpm.code(22),
                           ),
                           const SizedBox(height: 12),
                           Text(

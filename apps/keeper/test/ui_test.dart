@@ -3,11 +3,11 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_keeper/ui/approval_screen.dart';
-import 'package:rps_keeper/ui/phrase_screen.dart';
-import 'package:rps_keeper/ui/secret_screen.dart';
-import 'package:rps_keeper/ui/ui_bridge.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_keeper/ui/approval_screen.dart';
+import 'package:rpm_keeper/ui/phrase_screen.dart';
+import 'package:rpm_keeper/ui/secret_screen.dart';
+import 'package:rpm_keeper/ui/ui_bridge.dart';
 
 import 'fakes.dart';
 

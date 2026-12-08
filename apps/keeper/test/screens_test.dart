@@ -9,16 +9,16 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_ui/rps_ui.dart';
-import 'package:rps_ui/testing.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_keeper/keeper_controller.dart';
-import 'package:rps_keeper/ui/activity_screen.dart';
-import 'package:rps_keeper/ui/approval_screen.dart';
-import 'package:rps_keeper/ui/home_screen.dart';
-import 'package:rps_keeper/ui/pair_screen.dart';
-import 'package:rps_keeper/ui/phrase_screen.dart';
-import 'package:rps_keeper/ui/secret_screen.dart';
+import 'package:rpm_ui/rpm_ui.dart';
+import 'package:rpm_ui/testing.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_keeper/keeper_controller.dart';
+import 'package:rpm_keeper/ui/activity_screen.dart';
+import 'package:rpm_keeper/ui/approval_screen.dart';
+import 'package:rpm_keeper/ui/home_screen.dart';
+import 'package:rpm_keeper/ui/pair_screen.dart';
+import 'package:rpm_keeper/ui/phrase_screen.dart';
+import 'package:rpm_keeper/ui/secret_screen.dart';
 
 import 'fakes.dart';
 import 'relay_host.dart';
@@ -33,7 +33,7 @@ class _Ui implements KeeperUi {
 const _size = Size(412, 892);
 
 void main() {
-  setUpAll(loadRpsFonts);
+  setUpAll(loadRpmFonts);
 
   Future<void> shot(
     WidgetTester t,
@@ -52,7 +52,7 @@ void main() {
     await t.pumpWidget(
       MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: Rps.theme(b),
+        theme: Rpm.theme(b),
         home: home,
       ),
     );
@@ -169,7 +169,7 @@ void main() {
   // Camera stand-in: a button that "reads" whatever QR is in [qr].
   ScannerBuilder fakeScanner(ValueNotifier<String?> qr) =>
       (context, onCode) => Container(
-        color: Rps.night,
+        color: Rpm.night,
         alignment: Alignment.center,
         child: TextButton(
           key: const Key('fake-scan'),
@@ -260,7 +260,7 @@ void main() {
     );
     await t.pumpAndSettle();
     final host = await HostSide.create(relay);
-    late Future<RpsClient> paired;
+    late Future<RpmClient> paired;
     await t.runAsync(() async {
       paired = host.pair((code) async {
         qr.value = code;
@@ -304,7 +304,7 @@ void main() {
     expect(find.byKey(const Key('pair-error')), findsOneWidget);
     expect(find.byKey(const Key('pair-waiting')), findsNothing);
 
-    // A non-RPS QR (some other code in view) also just shows an error.
+    // A non-RPM QR (some other code in view) also just shows an error.
     await t.tap(find.byKey(const Key('fake-scan')));
     await settle(t);
     expect(find.byKey(const Key('pair-error')), findsOneWidget);

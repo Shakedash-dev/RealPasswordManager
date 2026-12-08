@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_ui/rps_ui.dart';
+import 'package:rpm_ui/rpm_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 import '../keeper_controller.dart';
 import 'nav.dart';
@@ -32,7 +32,7 @@ class _CameraUnavailable extends StatelessWidget {
   const _CameraUnavailable(this.detail);
   @override
   Widget build(BuildContext context) => Container(
-    color: Rps.night,
+    color: Rpm.night,
     padding: const EdgeInsets.all(20),
     alignment: Alignment.center,
     child: Text(
@@ -44,7 +44,7 @@ class _CameraUnavailable extends StatelessWidget {
   );
 }
 
-/// Pairing: the computer shows a QR (desktop app or `rps pair`); this screen scans it, or
+/// Pairing: the computer shows a QR (desktop app or `realpm pair`); this screen scans it, or
 /// takes the 16-character code typed in. Closes once the computer is paired.
 class PairScreen extends StatefulWidget {
   final KeeperController controller;
@@ -132,7 +132,7 @@ class _PairScreenState extends State<PairScreen> {
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
           children: [
             Text(
-              'On your computer, open RPS and choose Show pairing code. '
+              'On your computer, open RPM and choose Show pairing code. '
               'Point this phone at the QR code it shows.',
               style: t.bodyLarge,
             ),
@@ -142,8 +142,8 @@ class _PairScreenState extends State<PairScreen> {
                 text: 'From a terminal: ',
                 children: [
                   TextSpan(
-                    text: 'rps pair',
-                    style: Rps.w(Rps.mono, 13, 600, color: cs.onSurface),
+                    text: 'realpm pair',
+                    style: Rpm.w(Rpm.mono, 13, 600, color: cs.onSurface),
                   ),
                 ],
               ),
@@ -184,7 +184,7 @@ class _PairScreenState extends State<PairScreen> {
                       textCapitalization: TextCapitalization.characters,
                       autocorrect: false,
                       enableSuggestions: false,
-                      style: Rps.w(Rps.mono, 18, 600, color: cs.onSurface),
+                      style: Rpm.w(Rpm.mono, 18, 600, color: cs.onSurface),
                       decoration: const InputDecoration(
                         hintText: 'ABCD-EFGH-2345-WXYZ',
                         border: OutlineInputBorder(),

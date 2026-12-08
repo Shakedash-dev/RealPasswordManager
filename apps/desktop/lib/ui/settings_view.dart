@@ -1,7 +1,7 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_host/rps_host.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_host/rpm_host.dart';
 
 import '../controller.dart';
 import 'widgets.dart';
@@ -31,7 +31,7 @@ class SettingsView extends StatelessWidget {
     final d = DateTime.now();
     final loc = await getSaveLocation(
       suggestedName:
-          'rps-${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}.rpsbackup',
+          'rpm-${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}.rpmbackup',
     );
     if (loc == null || !context.mounted) return;
     final n = c.backup(loc.path);

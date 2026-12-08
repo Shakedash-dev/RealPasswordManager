@@ -2,8 +2,8 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rps_desktop/generator.dart';
-import 'package:rps_desktop/secret_clipboard.dart';
+import 'package:rpm_desktop/generator.dart';
+import 'package:rpm_desktop/secret_clipboard.dart';
 
 void main() {
   group('generatePassword', () {

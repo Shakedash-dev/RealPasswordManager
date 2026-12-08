@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 import '../platform/platform.dart';
 import 'approval_screen.dart';

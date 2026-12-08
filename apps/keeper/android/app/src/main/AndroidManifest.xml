@@ -12,8 +12,8 @@
     <!-- allowBackup=false + state in noBackupFilesDir: the registry never
          leaves the phone through Android backup. -->
     <application
-        android:label="RPS Keeper"
-        android:name=".RpsApplication"
+        android:label="RPM Keeper"
+        android:name=".RpmApplication"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:fullBackupContent="false"

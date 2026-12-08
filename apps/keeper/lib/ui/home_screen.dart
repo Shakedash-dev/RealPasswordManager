@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_ui/rps_ui.dart';
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_ui/rpm_ui.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 import '../keeper_controller.dart';
 import 'activity_screen.dart';
@@ -65,7 +65,7 @@ class HomeScreen extends StatelessWidget {
                         children: [
                           Row(
                             children: [
-                              const RpsLockup(
+                              const RpmLockup(
                                 size: 24,
                                 color: Colors.white,
                                 bit: Color(0xFFB9C4FF),
@@ -168,7 +168,7 @@ class HomeScreen extends StatelessWidget {
                       child: _Empty(
                         Icons.laptop_rounded,
                         'No computer paired',
-                        'Open RPS on your computer, choose Show pairing code, then tap Pair computer.',
+                        'Open RPM on your computer, choose Show pairing code, then tap Pair computer.',
                       ),
                     )
                   else
@@ -405,7 +405,7 @@ class _Row extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Material(
-        color: cs.brightness == Brightness.dark ? Rps.nightSurface : Rps.mist,
+        color: cs.brightness == Brightness.dark ? Rpm.nightSurface : Rpm.mist,
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

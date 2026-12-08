@@ -1,11 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 import 'platform.dart';
 
-const _keystore = MethodChannel('rps/keystore');
-const _system = MethodChannel('rps/system');
+const _keystore = MethodChannel('rpm/keystore');
+const _system = MethodChannel('rpm/system');
 
 Map<String, Object?> _promptArgs(Prompt p) => {
   'title': p.title,
@@ -32,12 +32,12 @@ class AndroidKeystoreVault implements KeyVault {
         case 'unwrap_failed':
           throw VaultUnwrapFailed();
         case 'invalidated':
-          throw RpsError(
+          throw RpmError(
             ErrorCode.internal,
             'key invalidated by a biometric change; this entry cannot be decrypted',
           );
         default:
-          throw RpsError(
+          throw RpmError(
             ErrorCode.internal,
             'keystore: ${e.code}${e.message == null ? '' : ' (${e.message})'}',
           );

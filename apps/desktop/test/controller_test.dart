@@ -5,9 +5,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_desktop/controller.dart';
-import 'package:rps_host/rps_host.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_desktop/controller.dart';
+import 'package:rpm_host/rpm_host.dart';
 
 import 'rig.dart';
 
@@ -109,7 +109,7 @@ void main() {
       await rig.pair(c);
       await add('GitHub', 'gh-pw');
       expect(c.backupStale, isTrue);
-      final path = '${rig.tmp.path}/b.rpsbackup';
+      final path = '${rig.tmp.path}/b.rpmbackup';
       expect(c.backup(path), 1);
       expect(c.backupStale, isFalse);
       expect(

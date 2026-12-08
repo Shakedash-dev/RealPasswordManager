@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_ui/rps_ui.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_ui/rpm_ui.dart';
 
 import '../controller.dart';
 
@@ -35,7 +35,7 @@ class _Qr extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final n = img.moduleCount;
     final m = size.width / n;
-    final p = Paint()..color = Rps.ink;
+    final p = Paint()..color = Rpm.ink;
     for (var y = 0; y < n; y++) {
       for (var x = 0; x < n; x++) {
         if (img.isDark(y, x)) {
@@ -69,7 +69,7 @@ class WaitingForPhone extends StatelessWidget {
       type: MaterialType.transparency,
       child: Container(
         key: const Key('waiting'),
-        color: Rps.ink.withValues(alpha: 0.55),
+        color: Rpm.ink.withValues(alpha: 0.55),
         alignment: Alignment.center,
         child: Container(
           width: 440,
@@ -125,7 +125,7 @@ class WaitingForPhone extends StatelessWidget {
                       child: Text(
                         code,
                         key: const Key('waiting-code'),
-                        style: Rps.code(52, color: cs.onPrimaryContainer),
+                        style: Rpm.code(52, color: cs.onPrimaryContainer),
                       ),
                     ),
                     const SizedBox(width: 18),
@@ -195,7 +195,7 @@ class Pill extends StatelessWidget {
             Icon(icon, size: 14, color: c),
             const SizedBox(width: 5),
           ],
-          Text(text, style: Rps.w(Rps.text, 12.5, 600, color: c)),
+          Text(text, style: Rpm.w(Rpm.text, 12.5, 600, color: c)),
         ],
       ),
     );

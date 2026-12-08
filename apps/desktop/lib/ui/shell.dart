@@ -1,8 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_host/rps_host.dart';
-import 'package:rps_ui/rps_ui.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_host/rpm_host.dart';
+import 'package:rpm_ui/rpm_ui.dart';
 
 import '../controller.dart';
 import '../secret_clipboard.dart';
@@ -225,7 +225,7 @@ class _ShellState extends State<Shell> {
           children: [
             const Padding(
               padding: EdgeInsets.fromLTRB(22, 24, 22, 18),
-              child: RpsLockup(size: 24),
+              child: RpmLockup(size: 24),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -273,8 +273,8 @@ class _ShellState extends State<Shell> {
               padding: const EdgeInsets.fromLTRB(22, 14, 22, 6),
               child: Text(
                 '${visible.length} SECRET${visible.length == 1 ? '' : 'S'}',
-                style: Rps.w(
-                  Rps.text,
+                style: Rpm.w(
+                  Rpm.text,
                   11.5,
                   700,
                   spacing: 1,
@@ -381,7 +381,7 @@ class _ShellState extends State<Shell> {
     final dot = r == null
         ? cs.outline
         : r
-        ? Rps.green
+        ? Rpm.green
         : Theme.of(context).colorScheme.error;
     return Container(
       margin: const EdgeInsets.all(12),

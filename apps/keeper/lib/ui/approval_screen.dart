@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_ui/rps_ui.dart';
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_ui/rpm_ui.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 import 'nav.dart';
 
@@ -166,7 +166,7 @@ class _CodeCard extends StatelessWidget {
           Text(
             code,
             key: const Key('match-code'),
-            style: Rps.code(48, color: cs.onPrimaryContainer),
+            style: Rpm.code(48, color: cs.onPrimaryContainer),
           ),
           const SizedBox(width: 18),
           Expanded(

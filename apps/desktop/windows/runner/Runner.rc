@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "dev.rps" "\0"
-            VALUE "FileDescription", "rps_desktop" "\0"
+            VALUE "CompanyName", "dev.rpm" "\0"
+            VALUE "FileDescription", "rpm_desktop" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "rps_desktop" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 dev.rps. All rights reserved." "\0"
-            VALUE "OriginalFilename", "rps_desktop.exe" "\0"
-            VALUE "ProductName", "rps_desktop" "\0"
+            VALUE "InternalName", "rpm_desktop" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 dev.rpm. All rights reserved." "\0"
+            VALUE "OriginalFilename", "rpm_desktop.exe" "\0"
+            VALUE "ProductName", "rpm_desktop" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

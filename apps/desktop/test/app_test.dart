@@ -9,16 +9,16 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_desktop/controller.dart';
-import 'package:rps_desktop/main.dart';
-import 'package:rps_ui/testing.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_desktop/controller.dart';
+import 'package:rpm_desktop/main.dart';
+import 'package:rpm_ui/testing.dart';
 
 import 'rig.dart';
 
 void main() {
   setUpAll(() async {
-    await loadRpsFonts();
+    await loadRpmFonts();
     // flutter_test answers every HTTP request with 400; the rig's relay is
     // real loopback HTTP.
     HttpOverrides.global = null;
@@ -67,7 +67,7 @@ void main() {
     });
     addTearDown(() => t.runAsync(rig.stop));
     await t.pumpWidget(
-      RpsDesktopApp(controller: c, themeMode: ThemeMode.light),
+      RpmDesktopApp(controller: c, themeMode: ThemeMode.light),
     );
     await settle(t);
     return (rig, c);

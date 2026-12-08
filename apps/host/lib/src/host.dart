@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:rps_core/io.dart';
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_core/io.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 import 'store.dart';
 
@@ -62,7 +62,7 @@ class PhoneStatus {
   PhoneStatus(this.name, this.version, this.recovery, this.restoring);
 }
 
-/// Per-entry outcome of [RpsHost.restore].
+/// Per-entry outcome of [RpmHost.restore].
 enum RestoreOutcome { restored, alreadyThere, notCovered, otherPhrase }
 
 /// A pairing in progress: show [qr] (or [code]) to the phone, await [done].
@@ -79,7 +79,7 @@ class Pairing {
 
 /// Everything the computer side does, for the CLI and the desktop app.
 /// The secret is encrypted and decrypted here; the phone wraps the keys.
-class RpsHost {
+class RpmHost {
   final HostStore store;
 
   /// Relay URL override (default: the one saved at pairing).
@@ -91,7 +91,7 @@ class RpsHost {
   /// How long to wait for the phone's handshake reply, per attempt.
   final Duration handshake;
 
-  RpsHost(
+  RpmHost(
     this.store, {
     this.relay,
     this.addr,
@@ -107,28 +107,28 @@ class RpsHost {
 
   /// Opens one session to the phone, runs [f], closes it.
   Future<T> withPhone<T>(
-    Future<T> Function(RpsClient client, KeeperInfo phone) f,
+    Future<T> Function(RpmClient client, KeeperInfo phone) f,
   ) async {
     final k = store.keeper;
     if (k == null || (!k.viaRelay && k.address == null && addr == null)) {
       throw HostException(
         HostError.notPaired,
-        'not paired. Run `rps pair` and scan the QR with the phone.',
+        'not paired. Run `realpm pair` and scan the QR with the phone.',
       );
     }
     if (!k.viaRelay && addr == null) {
       throw HostException(
         HostError.notPaired,
         'this pairing is from an older version (direct Wi-Fi). '
-        'Run `rps pair` again to switch to the relay.',
+        'Run `realpm pair` again to switch to the relay.',
       );
     }
     final (hostKey, _) = await store.hostIdentity();
-    final RpsClient c;
+    final RpmClient c;
     NtfyRelay? r;
     if (addr != null) {
       final (h, p) = parseAddress(addr!);
-      c = await RpsClient.connect(
+      c = await RpmClient.connect(
         await connectTcp(h, p),
         hostKey: hostKey,
         keeperPub: k.pub,
@@ -152,14 +152,14 @@ class RpsHost {
 
   /// One retry with a fresh session: the public relay keeps no copies, so a
   /// message sent while the phone was reconnecting is simply gone.
-  Future<RpsClient> _connectRelay(
+  Future<RpmClient> _connectRelay(
     NtfyRelay relay,
     KeeperInfo k,
     NoiseKeyPair hostKey,
   ) async {
     for (var attempt = 0; ; attempt++) {
       try {
-        return await RpsClient.connect(
+        return await RpmClient.connect(
           await relayConnect(relay, outTopic: k.h2k!, inTopic: k.k2h!),
           hostKey: hostKey,
           keeperPub: k.pub,
@@ -169,7 +169,7 @@ class RpsHost {
         if (attempt >= 1) {
           throw HostException(
             HostError.unreachable,
-            'the phone did not answer. Is RPS Keeper running and online? '
+            'the phone did not answer. Is RPM Keeper running and online? '
             '(It needs internet access; any network works. If its status '
             'line says the relay refused a reply, the relay hit a limit.)',
           );
@@ -230,7 +230,7 @@ class RpsHost {
           }
           final pub = keys.current;
           try {
-            final (client, resp) = await RpsClient.pair(
+            final (client, resp) = await RpmClient.pair(
               await relayConnect(
                 r,
                 outTopic: waiter.outTopic,
@@ -255,7 +255,7 @@ class RpsHost {
               k2h: k2h,
             );
             return phoneName;
-          } on RpsError {
+          } on RpmError {
             rethrow; // declined on the phone
           } catch (_) {
             // Not our phone (wrong key or a stray message): keep waiting.
@@ -389,7 +389,7 @@ class RpsHost {
       await client.request(Op.delete, {
         'entry_id': e.id,
       }, onMatchCode: onMatchCode);
-    } on RpsError catch (err) {
+    } on RpmError catch (err) {
       if (err.code != ErrorCode.unknownEntry || !localIfUnknown) rethrow;
       onPhone = false;
     }
@@ -440,7 +440,7 @@ class RpsHost {
     if (all.isEmpty) {
       throw HostException(
         HostError.invalid,
-        'no entries here; on a new computer `rps restore-backup` first',
+        'no entries here; on a new computer `realpm restore-backup` first',
       );
     }
     return withPhone((client, k) async {
@@ -478,7 +478,7 @@ class RpsHost {
             onMatchCode: (c) => onMatchCode?.call(e, c),
           );
           note(e, RestoreOutcome.restored);
-        } on RpsError catch (err) {
+        } on RpmError catch (err) {
           if (err.message == 'exists') {
             note(e, RestoreOutcome.alreadyThere);
           } else if (err.code == ErrorCode.mismatch) {
@@ -501,7 +501,7 @@ Future<T> _patient<T>(
   for (var i = 0; ; i++) {
     try {
       return await f();
-    } on RpsError catch (e) {
+    } on RpmError catch (e) {
       if (e.code != ErrorCode.rateLimited || i >= 5) rethrow;
       final s =
           int.tryParse(
@@ -515,10 +515,10 @@ Future<T> _patient<T>(
 }
 
 /// User-readable text for a phone error.
-String explainRpsError(RpsError e) => switch (e.code) {
+String explainRpmError(RpmError e) => switch (e.code) {
   ErrorCode.denied => 'denied on the phone',
   ErrorCode.rateLimited => 'rate limited by the phone: ${e.message}',
-  ErrorCode.unknownEntry => 'the phone does not know this entry (deleted there?). `rps rm --local` drops the local copy',
+  ErrorCode.unknownEntry => 'the phone does not know this entry (deleted there?). `realpm rm --local` drops the local copy',
   ErrorCode.mismatch =>
     'the stored blob does not match this entry (tampered or corrupt)',
   ErrorCode.policy => e.message,

@@ -5,8 +5,8 @@ import 'dart:typed_data';
 
 import 'package:args/args.dart';
 import 'package:qr/qr.dart';
-import 'package:rps_core/io.dart';
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_core/io.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 import 'host.dart';
 import 'sinks.dart';
@@ -93,11 +93,11 @@ ArgParser _parser() {
 }
 
 const _usage = '''
-rps - secrets stay encrypted on this computer; your phone decrypts one at a time.
+realpm - secrets stay encrypted on this computer; your phone decrypts one at a time.
 
-Usage: rps [--relay URL] <command> [options]
+Usage: realpm [--relay URL] <command> [options]
 
-  pair [--name N]      Show a QR code; scan it with RPS Keeper on the phone (once)
+  pair [--name N]      Show a QR code; scan it with RPM Keeper on the phone (once)
   ping                 Check the phone is reachable
   ls [--json]          List labels (never secrets)
   add <label>          Store a secret (prompted, --stdin or --file F); encrypted here
@@ -111,7 +111,7 @@ Usage: rps [--relay URL] <command> [options]
 
 Backup and recovery (needs the phone OR its recovery phrase, AND this computer OR a backup):
   backup <file>        Write all entries (encrypted) to a file; keep it somewhere safe
-  restore-backup <file>  New computer: load a backup, then `rps pair`
+  restore-backup <file>  New computer: load a backup, then `realpm pair`
   restore              New phone restored from its recovery phrase: move every
                          entry onto it (approve each on the phone)
   add-recovery         Cover entries made before the phone had a recovery phrase
@@ -119,11 +119,11 @@ Backup and recovery (needs the phone OR its recovery phrase, AND this computer O
 Phone and computer talk through an untrusted relay (end-to-end encrypted),
 so they do not need to be on the same network.
 
-Environment: RPS_HOME (store dir), RPS_RELAY (relay URL)
+Environment: RPM_HOME (store dir), RPM_RELAY (relay URL)
 ''';
 
 /// Entry point. Returns the process exit code.
-Future<int> runRps(
+Future<int> runRpm(
   List<String> argv, {
   Map<String, String>? environment,
 }) async {
@@ -132,7 +132,7 @@ Future<int> runRps(
   try {
     a = _parser().parse(argv);
   } on FormatException catch (e) {
-    stderr.writeln('rps: ${e.message}\n\n$_usage');
+    stderr.writeln('realpm: ${e.message}\n\n$_usage');
     return Exit.usage;
   }
   final cmd = a.command;
@@ -141,12 +141,12 @@ Future<int> runRps(
     return cmd == null && a['help'] != true ? Exit.usage : Exit.ok;
   }
   final store = HostStore.fromEnv(env);
-  final host = RpsHost(
+  final host = RpmHost(
     store,
-    addr: (a['addr'] as String?) ?? env['RPS_KEEPER_ADDR'],
-    relay: (a['relay'] as String?) ?? env['RPS_RELAY'],
+    addr: (a['addr'] as String?) ?? env['RPM_KEEPER_ADDR'],
+    relay: (a['relay'] as String?) ?? env['RPM_RELAY'],
     handshake: Duration(
-      milliseconds: int.tryParse(env['RPS_HANDSHAKE_MS'] ?? '') ?? 15000,
+      milliseconds: int.tryParse(env['RPM_HANDSHAKE_MS'] ?? '') ?? 15000,
     ),
   );
   try {
@@ -161,7 +161,8 @@ Future<int> runRps(
               ? 'Recovery phrase: not set up yet (finish setup on the phone)'
               : 'Recovery phrase: set up (fingerprint ${st.recovery})',
         );
-        if (st.restoring) stdout.writeln('Phone is waiting for `rps restore`.');
+        if (st.restoring)
+          stdout.writeln('Phone is waiting for `realpm restore`.');
         return Exit.ok;
       case 'ls':
         return _ls(store, cmd);
@@ -188,52 +189,52 @@ Future<int> runRps(
     }
     return Exit.usage;
   } on _Usage catch (e) {
-    stderr.writeln('rps: ${e.message}');
+    stderr.writeln('realpm: ${e.message}');
     return Exit.usage;
   } on HostException catch (e) {
     switch (e.kind) {
       case HostError.notPaired:
-        stderr.writeln('rps: ${e.message}');
+        stderr.writeln('realpm: ${e.message}');
         return Exit.notPaired;
       case HostError.invalid:
-        stderr.writeln('rps: ${e.message}');
+        stderr.writeln('realpm: ${e.message}');
         return Exit.usage;
       default:
-        stderr.writeln(red('rps: ${e.message}'));
+        stderr.writeln(red('realpm: ${e.message}'));
         return Exit.error;
     }
   } on _Fail catch (e) {
-    stderr.writeln(red('rps: ${e.message}'));
+    stderr.writeln(red('realpm: ${e.message}'));
     return Exit.error;
-  } on RpsError catch (e) {
-    stderr.writeln(red('rps: ${explainRpsError(e)}'));
+  } on RpmError catch (e) {
+    stderr.writeln(red('realpm: ${explainRpmError(e)}'));
     return e.code == ErrorCode.denied ? Exit.denied : Exit.error;
   } on StoreException catch (e) {
-    stderr.writeln('rps: $e');
+    stderr.writeln('realpm: $e');
     return Exit.error;
   } on SinkException catch (e) {
-    stderr.writeln('rps: $e');
+    stderr.writeln('realpm: $e');
     return Exit.error;
   } on SocketException catch (e) {
     stderr.writeln(
-      'rps: no connection (${e.message}). Check this computer\'s internet '
+      'realpm: no connection (${e.message}). Check this computer\'s internet '
       'connection.',
     );
     return Exit.network;
   } on RelayException catch (e) {
-    stderr.writeln('rps: relay: ${e.message}');
+    stderr.writeln('realpm: relay: ${e.message}');
     return Exit.network;
   } on FramingException {
     stderr.writeln(
-      'rps: the phone closed the connection. If you removed this '
+      'realpm: the phone closed the connection. If you removed this '
       'computer on the phone, pair again.',
     );
     return Exit.network;
   } on TimeoutException {
-    stderr.writeln('rps: timed out waiting for the phone.');
+    stderr.writeln('realpm: timed out waiting for the phone.');
     return Exit.network;
   } on NoiseException {
-    stderr.writeln('rps: secure handshake failed (wrong phone key?).');
+    stderr.writeln('realpm: secure handshake failed (wrong phone key?).');
     return Exit.network;
   }
 }
@@ -251,10 +252,10 @@ String _need(ArgResults c, String what) =>
 
 /// How to reach the keeper: relay by default, direct TCP for development.
 
-Future<int> _pair(RpsHost host, ArgResults c) async {
+Future<int> _pair(RpmHost host, ArgResults c) async {
   if (c.rest.isNotEmpty) {
     throw _Usage(
-      'pairing changed: run `rps pair` and scan the QR it shows with the phone',
+      'pairing changed: run `realpm pair` and scan the QR it shows with the phone',
     );
   }
   late String name;
@@ -265,7 +266,7 @@ Future<int> _pair(RpsHost host, ArgResults c) async {
   name = (await host.store.hostIdentity()).$2;
   stdout.writeln(terminalQr(p.qr));
   stdout.writeln(
-    'On the phone: RPS Keeper > Pair computer, and scan this.\n'
+    'On the phone: RPM Keeper > Pair computer, and scan this.\n'
     'No camera? Type the code instead:  ${bold(p.code)}',
   );
   if (p.relayUrl != defaultRelay) stdout.writeln('Relay: ${p.relayUrl}');
@@ -335,13 +336,13 @@ int _ls(HostStore store, ArgResults c) {
     return Exit.ok;
   }
   if (entries.isEmpty) {
-    stdout.writeln('No entries. Add one with `rps add <label>`.');
+    stdout.writeln('No entries. Add one with `realpm add <label>`.');
     return Exit.ok;
   }
   for (final e in entries) {
     final extra = [
       if (e.release == Release.phoneOnly) 'phone-only',
-      if (store.recoveryWrapOf(e) == null) 'NO RECOVERY (rps add-recovery)',
+      if (store.recoveryWrapOf(e) == null) 'NO RECOVERY (realpm add-recovery)',
       if (e.url != null) e.url!,
       ...e.tags.map((t) => '#$t'),
     ].join('  ');
@@ -386,7 +387,7 @@ Future<Uint8List> _readSecret(ArgResults c, SecretType type) async {
   return Uint8List.fromList(utf8.encode(s1));
 }
 
-Future<int> _add(RpsHost host, ArgResults c) async {
+Future<int> _add(RpmHost host, ArgResults c) async {
   final label = _need(c, 'label');
   final type = typeFromWire(c['type']);
   if (host.store.index.any(
@@ -407,18 +408,18 @@ Future<int> _add(RpsHost host, ArgResults c) async {
     onMatchCode: (code) => waitingFor('Approve on ${host.phone!.name}', code),
   );
   stdout.writeln('Saved "$label" (${e.id.substring(0, 8)}).');
-  // stderr: keeps `rps add` output on stdout scriptable.
+  // stderr: keeps `realpm add` output on stdout scriptable.
   stderr.writeln(
     'Not in a backup yet. If this computer is lost, so is this entry: '
-    '`rps backup <file>`.',
+    '`realpm backup <file>`.',
   );
   return Exit.ok;
 }
 
-MatchCode _approve(RpsHost host, IndexEntry e) =>
+MatchCode _approve(RpmHost host, IndexEntry e) =>
     (code) => waitingFor('Approve "${e.label}" on ${host.phone!.name}', code);
 
-Future<int> _get(RpsHost host, ArgResults c) async {
+Future<int> _get(RpmHost host, ArgResults c) async {
   final e = host.store.resolve(_need(c, 'label'));
   final sinks = ['stdout', 'clip', 'type'].where((s) => c[s] == true).toList();
   if (c['out'] != null) sinks.add('out');
@@ -426,7 +427,7 @@ Future<int> _get(RpsHost host, ArgResults c) async {
     throw _Usage('choose one of --stdout, --clip, --type, --out');
   }
   if (e.type == SecretType.totp) {
-    throw _Usage('"${e.label}" is a TOTP seed; use `rps totp`');
+    throw _Usage('"${e.label}" is a TOTP seed; use `realpm totp`');
   }
   var sink = sinks.isEmpty ? null : sinks.single;
   if (sink == null) {
@@ -472,17 +473,17 @@ Future<int> _get(RpsHost host, ArgResults c) async {
   return Exit.ok;
 }
 
-/// `rps show`: decrypted here and shown in the terminal (alternate screen,
+/// `realpm show`: decrypted here and shown in the terminal (alternate screen,
 /// cleared after Enter or 30 s, so it stays out of scrollback).
 /// `--show-on-phone`: the phone displays it and sends nothing. TOTP seeds and
 /// phone-only entries always go to the phone.
-Future<int> _show(RpsHost host, ArgResults c) async {
+Future<int> _show(RpmHost host, ArgResults c) async {
   final e = host.store.resolve(_need(c, 'label'));
   final onPhone = c['show-on-phone'] == true;
   if (!onPhone && e.type == SecretType.totp) {
     stderr.writeln(
       'The seed of "${e.label}" never leaves the phone; showing it there. '
-      '(For a code: rps totp ${e.label})',
+      '(For a code: realpm totp ${e.label})',
     );
   } else if (!onPhone && e.release == Release.phoneOnly) {
     stderr.writeln(
@@ -490,8 +491,8 @@ Future<int> _show(RpsHost host, ArgResults c) async {
     );
   } else if (!onPhone && !_isText(e.type)) {
     throw _Usage(
-      '"${e.label}" is a ${typeToWire(e.type)}; use `rps get --out FILE` '
-      'or `rps show --show-on-phone`',
+      '"${e.label}" is a ${typeToWire(e.type)}; use `realpm get --out FILE` '
+      'or `realpm show --show-on-phone`',
     );
   }
   final r = await host.reveal(
@@ -513,7 +514,7 @@ Future<int> _show(RpsHost host, ArgResults c) async {
   return Exit.ok;
 }
 
-/// How long `rps show` leaves a secret on screen.
+/// How long `realpm show` leaves a secret on screen.
 Duration showFor = const Duration(seconds: 30);
 
 /// On a terminal: draws the secret on the alternate screen and clears it on
@@ -556,7 +557,7 @@ Future<void> showInTerminal(String label, List<int> secret) async {
   await stdout.flush();
 }
 
-Future<int> _totp(RpsHost host, ArgResults c) async {
+Future<int> _totp(RpmHost host, ArgResults c) async {
   final e = host.store.resolve(_need(c, 'label'));
   if (e.type != SecretType.totp) {
     throw _Usage('"${e.label}" is not a TOTP entry');
@@ -579,7 +580,7 @@ Future<int> _totp(RpsHost host, ArgResults c) async {
   return Exit.ok;
 }
 
-Future<int> _rm(RpsHost host, ArgResults c) async {
+Future<int> _rm(RpmHost host, ArgResults c) async {
   final e = host.store.resolve(_need(c, 'label'));
   final onPhone = await host.delete(
     e,
@@ -599,12 +600,12 @@ Future<int> _rm(RpsHost host, ArgResults c) async {
 int _keeperCmd(HostStore store, ArgResults c) {
   final k = store.keeper;
   if (k == null) {
-    stderr.writeln('rps: not paired.');
+    stderr.writeln('realpm: not paired.');
     return Exit.notPaired;
   }
   stdout.writeln(
     '${k.name}  key ${hexEncode(k.pub).substring(0, 16)}...\n'
-    '${k.viaRelay ? 'relay ${k.relay}' : 'direct ${k.address} (old pairing: run `rps pair` again)'}',
+    '${k.viaRelay ? 'relay ${k.relay}' : 'direct ${k.address} (old pairing: run `realpm pair` again)'}',
   );
   return Exit.ok;
 }
@@ -626,7 +627,7 @@ int _backup(HostStore store, ArgResults c) {
   if (open.isNotEmpty) {
     stdout.writeln(
       'Not covered by the recovery phrase (lost if the phone is lost): '
-      '${open.map((e) => e.label).join(', ')}. Run `rps add-recovery`.',
+      '${open.map((e) => e.label).join(', ')}. Run `realpm add-recovery`.',
     );
   }
   return Exit.ok;
@@ -639,13 +640,13 @@ int _restoreBackup(HostStore store, ArgResults c) {
   final n = store.restoreBackup(f);
   stdout.writeln('Restored $n entries.');
   stdout.writeln(
-    'Next: `rps pair` and scan the QR with your phone. On the phone, remove '
+    'Next: `realpm pair` and scan the QR with your phone. On the phone, remove '
     'the old computer from the list.',
   );
   return Exit.ok;
 }
 
-Future<int> _addRecovery(RpsHost host) async {
+Future<int> _addRecovery(RpmHost host) async {
   final done = await host.addRecovery(
     onStart: (n, phone) => stdout.writeln(
       '$n entries to cover. Approve each on $phone '
@@ -658,12 +659,12 @@ Future<int> _addRecovery(RpsHost host) async {
   if (done.isEmpty) {
     stdout.writeln('Every entry is covered by the recovery phrase.');
   } else {
-    stdout.writeln('Done. Run `rps backup <file>` to save the new state.');
+    stdout.writeln('Done. Run `realpm backup <file>` to save the new state.');
   }
   return Exit.ok;
 }
 
-Future<int> _restore(RpsHost host) async {
+Future<int> _restore(RpmHost host) async {
   final skipped = <String>[];
   final res = await host.restore(
     onStart: (n, phone) =>

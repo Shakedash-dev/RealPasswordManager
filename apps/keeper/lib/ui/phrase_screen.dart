@@ -2,8 +2,8 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_ui/rps_ui.dart';
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_ui/rpm_ui.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 import '../keeper_controller.dart';
 import 'nav.dart';
@@ -32,14 +32,14 @@ class SetupScreen extends StatelessWidget {
             const SizedBox(height: 12),
             const Text(
               'If you lose this phone, the phrase replaces it. If you lose '
-              'your computer, a backup of its RPS folder replaces it. A '
+              'your computer, a backup of its RPM folder replaces it. A '
               'secret can be read only with one of each: the phone or the '
               'phrase, AND the computer or its backup.',
             ),
             const SizedBox(height: 12),
             const Text(
               'Anyone with the phrase AND your computer (or its backup) can '
-              'read everything. RPS never asks for it on a computer.',
+              'read everything. RPM never asks for it on a computer.',
             ),
             const SizedBox(height: 32),
             FilledButton(
@@ -240,11 +240,11 @@ class _WordGrid extends StatelessWidget {
                     child: Text(
                       '${i + 1}',
                       textAlign: TextAlign.right,
-                      style: Rps.w(Rps.mono, 13, 500, color: cs.outline),
+                      style: Rpm.w(Rpm.mono, 13, 500, color: cs.outline),
                     ),
                   ),
                   const SizedBox(width: 10),
-                  Text(words[i], style: Rps.w(Rps.mono, 17, 600)),
+                  Text(words[i], style: Rpm.w(Rpm.mono, 17, 600)),
                 ],
               ),
             ),
@@ -267,7 +267,7 @@ class _WordGrid extends StatelessWidget {
 }
 
 /// New phone: type the phrase. Opens a 30-minute restore session for
-/// `rps restore` on a paired computer. The words never leave this phone.
+/// `realpm restore` on a paired computer. The words never leave this phone.
 class PhraseRestoreScreen extends StatefulWidget {
   final KeeperController controller;
   const PhraseRestoreScreen({super.key, required this.controller});
@@ -333,7 +333,7 @@ class _PhraseRestoreScreenState extends State<PhraseRestoreScreen> {
             autocorrect: false,
             enableSuggestions: false,
             keyboardType: TextInputType.visiblePassword,
-            style: Rps.w(Rps.mono, 16, 500),
+            style: Rpm.w(Rpm.mono, 16, 500),
             decoration: InputDecoration(
               border: const OutlineInputBorder(),
               helperText: '$_count / ${RecoveryPhrase.wordCount} words',
@@ -352,8 +352,8 @@ class _PhraseRestoreScreenState extends State<PhraseRestoreScreen> {
           ),
           const SizedBox(height: 16),
           Text(
-            'Next, on a computer that has your RPS folder or a backup of it: '
-            'rps pair, then rps restore. You approve each secret here.',
+            'Next, on a computer that has your RPM folder or a backup of it: '
+            'realpm pair, then realpm restore. You approve each secret here.',
             style: t.bodySmall,
           ),
         ],
@@ -383,7 +383,7 @@ class RestoreBanner extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              'Restoring. On your computer: rps pair, then rps restore. '
+              'Restoring. On your computer: realpm pair, then realpm restore. '
               'Tap Finish when done (closes by itself after 30 minutes).',
               style: t.bodyMedium?.copyWith(color: cs.onTertiaryContainer),
             ),

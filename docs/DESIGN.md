@@ -1,4 +1,4 @@
-# RPS Keeper - design notes (M7)
+# RPM Keeper - design notes (M7)
 
 ## Plan
 

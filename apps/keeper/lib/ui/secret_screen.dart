@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_ui/rps_ui.dart';
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_ui/rpm_ui.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 import 'nav.dart';
 
@@ -55,9 +55,9 @@ class _SecretScreenState extends State<SecretScreen> {
     const dim = Color(0xFF8C93A3);
     final frac = _left / widget.visibleFor.inSeconds;
     return Theme(
-      data: Rps.theme(Brightness.dark),
+      data: Rpm.theme(Brightness.dark),
       child: Scaffold(
-        backgroundColor: Rps.night,
+        backgroundColor: Rpm.night,
         body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
@@ -66,8 +66,8 @@ class _SecretScreenState extends State<SecretScreen> {
               children: [
                 Text(
                   p.label,
-                  style: Rps.w(
-                    Rps.display,
+                  style: Rpm.w(
+                    Rpm.display,
                     30,
                     800,
                     height: 1.08,
@@ -78,7 +78,7 @@ class _SecretScreenState extends State<SecretScreen> {
                 const SizedBox(height: 4),
                 Text(
                   'Only on this screen. Screenshots are blocked.',
-                  style: Rps.w(Rps.text, 14, 400, color: dim),
+                  style: Rpm.w(Rpm.text, 14, 400, color: dim),
                 ),
                 const SizedBox(height: 20),
                 Expanded(
@@ -96,7 +96,7 @@ class _SecretScreenState extends State<SecretScreen> {
                                   horizontal: 14,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: Rps.nightSurface,
+                                  color: Rpm.nightSurface,
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 alignment: Alignment.centerLeft,
@@ -105,8 +105,8 @@ class _SecretScreenState extends State<SecretScreen> {
                                     children: [
                                       TextSpan(
                                         text: '${i + 1}'.padLeft(2),
-                                        style: Rps.w(
-                                          Rps.mono,
+                                        style: Rpm.w(
+                                          Rpm.mono,
                                           14,
                                           500,
                                           color: dim,
@@ -115,8 +115,8 @@ class _SecretScreenState extends State<SecretScreen> {
                                       const TextSpan(text: '  '),
                                       TextSpan(
                                         text: words[i],
-                                        style: Rps.w(
-                                          Rps.mono,
+                                        style: Rpm.w(
+                                          Rpm.mono,
                                           18,
                                           600,
                                           color: fg,
@@ -133,14 +133,14 @@ class _SecretScreenState extends State<SecretScreen> {
                           child: Container(
                             padding: const EdgeInsets.all(18),
                             decoration: BoxDecoration(
-                              color: Rps.nightSurface,
+                              color: Rpm.nightSurface,
                               borderRadius: BorderRadius.circular(14),
                             ),
                             child: Text(
                               widget.secret,
                               key: const Key('secret-text'),
-                              style: Rps.w(
-                                Rps.mono,
+                              style: Rpm.w(
+                                Rpm.mono,
                                 22,
                                 500,
                                 height: 1.4,
@@ -156,14 +156,14 @@ class _SecretScreenState extends State<SecretScreen> {
                   child: LinearProgressIndicator(
                     value: frac.clamp(0, 1),
                     minHeight: 3,
-                    backgroundColor: Rps.nightSurface,
+                    backgroundColor: Rpm.nightSurface,
                     color: const Color(0xFF7D90FF),
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   'Hides in ${_left}s',
-                  style: Rps.w(Rps.text, 13, 400, color: dim),
+                  style: Rpm.w(Rpm.text, 13, 400, color: dim),
                 ),
                 const SizedBox(height: 12),
                 FilledButton(

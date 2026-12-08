@@ -1,0 +1,581 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart';
+
+import 'framing.dart';
+import 'keeper.dart';
+import 'pair_code.dart';
+
+/// Relay transport (ARCHITECTURE.md section 5, PROTOCOL.md "Relay transport").
+///
+/// The relay is an untrusted pub/sub pipe: it only ever carries the bytes of
+/// the existing framed Noise connection, split into small text messages.
+
+const defaultRelay = 'https://ntfy.sh';
+
+/// Raw bytes per relay message. base64 + JSON envelope stays under ntfy's
+/// 4096-byte message limit.
+const relayChunkBytes = 2400;
+
+/// One message seen on a subscription.
+class RelayEvent {
+  final String topic;
+  final String body;
+  RelayEvent(this.topic, this.body);
+}
+
+abstract class RelaySubscription {
+  /// Completes once the relay confirmed the subscription, so messages
+  /// published after this point are delivered.
+  Future<void> get ready;
+  Stream<RelayEvent> get events;
+  Future<void> close();
+}
+
+abstract class Relay {
+  Future<void> publish(String topic, String body);
+  RelaySubscription subscribe(List<String> topics);
+}
+
+final _topicRe = RegExp(r'^rpm-[a-z2-7]{26}$');
+bool isRelayTopic(Object? t) => t is String && _topicRe.hasMatch(t);
+
+String _b32(List<int> b) {
+  const a = 'abcdefghijklmnopqrstuvwxyz234567';
+  var buf = 0, bits = 0;
+  final out = StringBuffer();
+  for (final x in b) {
+    buf = (buf << 8) | x;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      out.write(a[(buf >> bits) & 31]);
+    }
+    buf &= (1 << bits) - 1;
+  }
+  if (bits > 0) out.write(a[(buf << (5 - bits)) & 31]);
+  return out.toString();
+}
+
+Uint8List _rand(int n) =>
+    Uint8List.fromList(SecretKeyData.random(length: n).bytes);
+
+/// A fresh random topic: 128 bits, `rpm-` + 26 base32 characters.
+String randomRelayTopic() => 'rpm-${_b32(_rand(16)).substring(0, 26)}';
+
+String _hex(List<int> b) =>
+    b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+
+/// Pairing invite shown by the computer: a 16-character code (80 bits) and
+/// the relay. psk and the pairing topic are both derived from the code, so
+/// the typed form is just the code.
+class PairInvite {
+  final String code; // normalized, 16 chars
+  final String relay;
+  PairInvite(String code, {this.relay = defaultRelay})
+    : code = normalizePairCode(code);
+
+  static PairInvite generate({String relay = defaultRelay}) =>
+      PairInvite(pairCodeFromBytes(_rand(10)), relay: relay);
+
+  /// QR text: `rpm2:CODE`, or `rpm2:CODE@https://relay` for a custom relay.
+  String toQr() => relay == defaultRelay ? 'rpm2:$code' : 'rpm2:$code@$relay';
+
+  /// Accepts the QR text or a typed code (default relay).
+  static PairInvite parse(String s, {String relay = defaultRelay}) {
+    s = s.trim();
+    if (s.toLowerCase().startsWith('rpm2:')) {
+      final rest = s.substring(5);
+      final at = rest.indexOf('@');
+      if (at < 0) return PairInvite(rest, relay: relay);
+      final r = rest.substring(at + 1);
+      final u = Uri.tryParse(r);
+      if (u == null || (u.scheme != 'https' && u.scheme != 'http')) {
+        throw const FormatException('bad relay in pairing code');
+      }
+      return PairInvite(rest.substring(0, at), relay: r);
+    }
+    return PairInvite(s, relay: relay);
+  }
+
+  Future<List<int>> _h(String label) async =>
+      (await Sha256().hash([...utf8.encode(label), ...utf8.encode(code)]))
+          .bytes;
+
+  Future<Uint8List> psk() async =>
+      Uint8List.fromList(await _h('rpm-pair-psk-v2|'));
+
+  /// Base pairing topic; `-h` carries host->keeper, `-k` keeper->host.
+  Future<String> topic() async =>
+      'rpm-${_b32(await _h('rpm-pair-topic-v2|')).substring(0, 26)}';
+}
+
+/// Message on the relay: `{"v":2,"s":sid,"n":seq,"d":base64,"c":close}`.
+class _Msg {
+  final String sid;
+  final int seq;
+  final Uint8List data;
+  final bool close;
+  _Msg(this.sid, this.seq, this.data, this.close);
+
+  String encode() => jsonEncode({
+    'v': 2,
+    's': sid,
+    'n': seq,
+    'd': base64Encode(data),
+    if (close) 'c': true,
+  });
+
+  static _Msg? decode(String body) {
+    try {
+      final j = jsonDecode(body);
+      if (j is! Map || j['v'] != 2) return null;
+      final sid = j['s'], n = j['n'], d = j['d'];
+      if (sid is! String || sid.length != 16 || n is! int || n < 0) {
+        return null;
+      }
+      if (d is! String) return null;
+      final data = base64Decode(d);
+      if (data.length > relayChunkBytes) return null;
+      return _Msg(sid, n, data, j['c'] == true);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// One direction-pair byte tunnel for one session id.
+class _Pipe {
+  final Relay relay;
+  final String outTopic;
+  final String sid;
+  final _in = StreamController<List<int>>();
+  final _pending = BytesBuilder(copy: false);
+  bool _flushQueued = false;
+  bool _closed = false;
+  int _outSeq = 0;
+  int _inSeq = 0;
+  int? _closeAt;
+  final _ooo = <int, _Msg>{};
+  Future<void> _sending = Future.value();
+  final int maxBuffered;
+
+  /// Whether close() tells the other side. Only the host does: the keeper
+  /// saves a relay message per command and the host knows when it is done.
+  final bool announceClose;
+
+  /// Told about each publish outcome (the keeper shows relay trouble).
+  final void Function(Object? error)? onPublish;
+
+  _Pipe(
+    this.relay,
+    this.outTopic,
+    this.sid, {
+    this.announceClose = true,
+    this.onPublish,
+  }) : maxBuffered = 256;
+
+  Stream<List<int>> get input => _in.stream;
+
+  void write(List<int> b) {
+    if (_closed) return;
+    _pending.add(b);
+    if (!_flushQueued) {
+      _flushQueued = true;
+      scheduleMicrotask(_flush);
+    }
+  }
+
+  void _flush() {
+    _flushQueued = false;
+    final bytes = _pending.takeBytes();
+    for (var i = 0; i < bytes.length; i += relayChunkBytes) {
+      final end = i + relayChunkBytes > bytes.length
+          ? bytes.length
+          : i + relayChunkBytes;
+      _send(_Msg(sid, _outSeq++, Uint8List.sublistView(bytes, i, end), false));
+    }
+  }
+
+  void _send(_Msg m) {
+    _sending = _sending.then((_) async {
+      if (_in.isClosed && !m.close) return;
+      try {
+        await relay.publish(outTopic, m.encode());
+        onPublish?.call(null);
+      } catch (e) {
+        onPublish?.call(e);
+        if (!_in.isClosed) {
+          _in.addError(e);
+          await _in.close();
+        }
+      }
+    });
+  }
+
+  void onMessage(_Msg m) {
+    if (_in.isClosed || m.seq < _inSeq) return;
+    if (_ooo.length >= maxBuffered) {
+      _in.addError(FramingException('relay: too many out-of-order chunks'));
+      _in.close();
+      return;
+    }
+    _ooo[m.seq] = m;
+    while (_ooo.containsKey(_inSeq)) {
+      final x = _ooo.remove(_inSeq)!;
+      _inSeq++;
+      if (x.close) {
+        _closeAt = x.seq;
+        break;
+      }
+      if (x.data.isNotEmpty) _in.add(x.data);
+    }
+    if (_closeAt != null) _in.close();
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    if (_flushQueued) _flush();
+    _closed = true;
+    // A session that never sent anything closes silently: an unknown host
+    // must not get a single byte back from the keeper.
+    if (announceClose && _outSeq > 0) {
+      _send(_Msg(sid, _outSeq++, Uint8List(0), true));
+    }
+    await _sending.timeout(const Duration(seconds: 10), onTimeout: () {});
+    if (!_in.isClosed) await _in.close();
+  }
+}
+
+String _newSid() => _hex(_rand(8));
+
+/// Host side: opens one session to the keeper over the relay. Subscribes to
+/// [inTopic] first, so the keeper's answer cannot arrive before we listen.
+Future<FramedConnection> relayConnect(
+  Relay relay, {
+  required String outTopic,
+  required String inTopic,
+  Duration readyTimeout = const Duration(seconds: 15),
+}) async {
+  final sid = _newSid();
+  final sub = relay.subscribe([inTopic]);
+  await sub.ready.timeout(readyTimeout);
+  final pipe = _Pipe(relay, outTopic, sid);
+  final s = sub.events.listen(
+    (e) {
+      if (e.topic != inTopic) return;
+      final m = _Msg.decode(e.body);
+      if (m != null && m.sid == sid) pipe.onMessage(m);
+    },
+    onError: (Object e) {
+      if (!pipe._in.isClosed) {
+        pipe._in.addError(e);
+        pipe._in.close();
+      }
+    },
+  );
+  return FramedConnection(
+    pipe.input,
+    pipe.write,
+    close: () async {
+      await pipe.close();
+      await s.cancel();
+      await sub.close();
+    },
+  );
+}
+
+/// Keeper side: subscribes to the host->keeper topic of every paired host
+/// (plus the pairing topic while an invite is open) and hands each new
+/// session to [Keeper.serve].
+class RelayKeeperListener {
+  final Relay relay;
+  final Keeper keeper;
+  final int maxSessionsPerTopic;
+
+  /// Called with true/false when the relay subscription comes up or drops.
+  final void Function(bool online)? onStatus;
+
+  RelaySubscription? _sub;
+  StreamSubscription<RelayEvent>? _events;
+  Map<String, String> _routes = {};
+  String? _pairIn, _pairOut;
+  final _sessions = <String, _Pipe>{};
+  bool _running = false;
+  int _backoff = 1;
+  Timer? _retry;
+  bool online = false;
+
+  /// The last relay publish failure (e.g. the relay's daily quota), cleared
+  /// by the next successful publish. Without it a refused reply is invisible
+  /// on the phone: the computer just sees no answer.
+  Object? lastError;
+
+  RelayKeeperListener(
+    this.relay,
+    this.keeper, {
+    this.maxSessionsPerTopic = 8,
+    this.onStatus,
+  });
+
+  Map<String, String> _computeRoutes() => {
+    for (final h in keeper.state.hosts.values)
+      if (h.relayIn != null && h.relayOut != null) h.relayIn!: h.relayOut!,
+    if (_pairIn != null && keeper.activeOffer != null) _pairIn!: _pairOut!,
+  };
+
+  Future<void> start() async {
+    _running = true;
+    keeper.addHostsListener(_onHostsChanged);
+    await refresh(force: true);
+  }
+
+  Future<void> _onHostsChanged() => refresh();
+
+  /// Re-subscribes if the set of topics changed (new host, removed host,
+  /// pairing opened or closed).
+  Future<void> refresh({bool force = false}) async {
+    if (!_running) return;
+    final r = _computeRoutes();
+    final same =
+        r.length == _routes.length &&
+        r.entries.every((e) => _routes[e.key] == e.value);
+    if (same && !force && _sub != null) return;
+    _routes = r;
+    await _resubscribe();
+  }
+
+  /// Opens the new subscription first and closes the old one only once the
+  /// new one is ready, so no message falls into a gap (the relay keeps no
+  /// copies). Duplicates during the overlap are dropped by sequence number.
+  Future<void> _resubscribe() async {
+    _retry?.cancel();
+    final oldSub = _sub, oldEvents = _events;
+    _sub = null;
+    _events = null;
+    Future<void> dropOld() async {
+      await oldEvents?.cancel();
+      await oldSub?.close();
+    }
+
+    if (!_running || _routes.isEmpty) {
+      await dropOld();
+      if (_running) _setOnline(true); // nothing to listen to; not an error
+      return;
+    }
+    final sub = relay.subscribe(_routes.keys.toList());
+    _sub = sub;
+    _events = sub.events.listen(
+      _onEvent,
+      onError: (Object _) {
+        if (identical(_sub, sub)) _scheduleRetry();
+      },
+      onDone: () {
+        if (identical(_sub, sub)) _scheduleRetry();
+      },
+    );
+    try {
+      await sub.ready.timeout(const Duration(seconds: 20));
+      _backoff = 1;
+      _setOnline(true);
+    } catch (_) {
+      if (identical(_sub, sub)) _scheduleRetry();
+    } finally {
+      await dropOld();
+    }
+  }
+
+  void _publishResult(Object? e) {
+    if (e == null && lastError == null) return;
+    lastError = e;
+    onStatus?.call(online);
+  }
+
+  void _setOnline(bool v) {
+    if (online == v) return;
+    online = v;
+    onStatus?.call(v);
+  }
+
+  void _scheduleRetry() {
+    if (!_running) return;
+    // onError and onDone both fire for one failure: schedule once.
+    if (_retry?.isActive ?? false) return;
+    _setOnline(false);
+    _retry?.cancel();
+    _retry = Timer(Duration(seconds: _backoff), () {
+      _resubscribe();
+    });
+    _backoff = (_backoff * 2).clamp(1, 30);
+  }
+
+  void _onEvent(RelayEvent e) {
+    final out = _routes[e.topic];
+    if (out == null) return;
+    final m = _Msg.decode(e.body);
+    if (m == null) return;
+    final key = '${e.topic}/${m.sid}';
+    var pipe = _sessions[key];
+    if (pipe == null) {
+      if (m.seq != 0 || m.close) return; // not a session start
+      final n = _sessions.keys.where((k) => k.startsWith('${e.topic}/')).length;
+      if (n >= maxSessionsPerTopic) return;
+      pipe = _Pipe(
+        relay,
+        out,
+        m.sid,
+        announceClose: false,
+        onPublish: _publishResult,
+      );
+      _sessions[key] = pipe;
+      final p = pipe;
+      keeper
+          .serve(FramedConnection(p.input, p.write, close: p.close))
+          .whenComplete(() {
+            _sessions.remove(key);
+            refresh();
+          });
+    }
+    pipe.onMessage(m);
+  }
+
+  /// Relay pairing step 2: listen on the invite's topic and announce this
+  /// keeper's public key to the computer waiting there.
+  Future<void> openInvite(PairInvite invite) async {
+    final base = await invite.topic();
+    _pairIn = '$base-h';
+    _pairOut = '$base-k';
+    await keeper.acceptInvite(invite);
+    await refresh(force: true);
+    try {
+      await relay.publish(
+        _pairOut!,
+        jsonEncode({'v': 2, 'keeper_pub': _hex(keeper.staticKey.pub)}),
+      );
+      _publishResult(null);
+    } catch (e) {
+      _publishResult(e);
+      rethrow;
+    }
+  }
+
+  Future<void> stop() async {
+    _running = false;
+    keeper.removeHostsListener(_onHostsChanged);
+    _retry?.cancel();
+    await _events?.cancel();
+    await _sub?.close();
+    for (final p in _sessions.values.toList()) {
+      await p.close();
+    }
+    _sessions.clear();
+    _setOnline(false);
+  }
+}
+
+/// Host side of relay pairing: waits on the invite topic for the keeper's
+/// public key (unauthenticated; the IKpsk2 handshake that follows proves it).
+class InviteWaiter {
+  final RelaySubscription _sub;
+  final String inTopic;
+  final String outTopic;
+  final _keys = StreamController<Uint8List>();
+  late final StreamSubscription<RelayEvent> _s;
+
+  InviteWaiter._(this._sub, this.inTopic, this.outTopic) {
+    _s = _sub.events.listen((e) {
+      if (e.topic != inTopic) return;
+      try {
+        final j = jsonDecode(e.body);
+        if (j is Map && j['v'] == 2 && j['keeper_pub'] is String) {
+          final k = j['keeper_pub'] as String;
+          if (k.length == 64) {
+            _keys.add(
+              Uint8List.fromList([
+                for (var i = 0; i < 64; i += 2)
+                  int.parse(k.substring(i, i + 2), radix: 16),
+              ]),
+            );
+          }
+        }
+      } catch (_) {}
+    });
+  }
+
+  static Future<InviteWaiter> open(Relay relay, PairInvite invite) async {
+    final base = await invite.topic();
+    final sub = relay.subscribe(['$base-k']);
+    await sub.ready.timeout(const Duration(seconds: 15));
+    return InviteWaiter._(sub, '$base-k', '$base-h');
+  }
+
+  /// Keeper keys as they are announced (normally one).
+  Stream<Uint8List> get keeperKeys => _keys.stream;
+
+  Future<void> close() async {
+    await _s.cancel();
+    await _sub.close();
+    // Not awaited: a paused listener (StreamIterator) would never let the
+    // done event through, and nobody needs to wait for it.
+    unawaited(_keys.close());
+  }
+}
+
+/// In-process relay for tests: same semantics as ntfy without a cache
+/// (only live subscribers receive a message).
+class MemoryRelay implements Relay {
+  final _subs = <_MemSub>{};
+  int published = 0;
+  final int maxBody;
+  MemoryRelay({this.maxBody = 4096});
+
+  /// When set, publishes to topics it accepts throw this (quota, outage).
+  Object? Function(String topic)? failWith;
+
+  @override
+  Future<void> publish(String topic, String body) async {
+    final f = failWith?.call(topic);
+    if (f != null) throw f;
+    if (utf8.encode(body).length > maxBody) {
+      throw StateError('relay: message too large');
+    }
+    published++;
+    await Future<void>.delayed(Duration.zero);
+    for (final s in _subs.toList()) {
+      if (s.topics.contains(topic)) s._c.add(RelayEvent(topic, body));
+    }
+  }
+
+  @override
+  RelaySubscription subscribe(List<String> topics) {
+    final s = _MemSub(this, topics.toSet());
+    _subs.add(s);
+    return s;
+  }
+
+  /// Drops every live subscription (simulates the relay going away).
+  Future<void> disconnectAll() async {
+    for (final s in _subs.toList()) {
+      await s._c.close();
+    }
+    _subs.clear();
+  }
+}
+
+class _MemSub implements RelaySubscription {
+  final MemoryRelay _r;
+  final Set<String> topics;
+  final _c = StreamController<RelayEvent>.broadcast();
+  _MemSub(this._r, this.topics);
+  @override
+  Future<void> get ready => Future.value();
+  @override
+  Stream<RelayEvent> get events => _c.stream;
+  @override
+  Future<void> close() async {
+    _r._subs.remove(this);
+    if (!_c.isClosed) await _c.close();
+  }
+}

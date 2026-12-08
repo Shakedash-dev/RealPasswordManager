@@ -35,18 +35,18 @@ class RecoveryScreen extends StatelessWidget {
               const SizedBox(height: 12),
               const Text(
                 'Lost this phone: on a new phone choose Restore, type the '
-                'phrase, then on your computer run rps pair and rps restore.',
+                'phrase, then on your computer run realpm pair and realpm restore.',
               ),
               const SizedBox(height: 12),
               const Text(
-                'Lost your computer: on a new computer run rps restore-backup '
-                'FILE, then rps pair. Make backups with rps backup FILE '
+                'Lost your computer: on a new computer run realpm restore-backup '
+                'FILE, then realpm pair. Make backups with realpm backup FILE '
                 'after adding secrets.',
               ),
               const SizedBox(height: 12),
               const Text(
-                'Secrets saved before the phrase existed: run rps add-recovery '
-                'on the computer (rps ls marks them).',
+                'Secrets saved before the phrase existed: run realpm add-recovery '
+                'on the computer (realpm ls marks them).',
               ),
             ],
           ),

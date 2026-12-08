@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_keeper/platform/platform.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_keeper/platform/platform.dart';
 
 /// Fake OS layer. "Wrapping" is XOR so tests can see it is not plaintext.
 class FakePlatform implements KeeperPlatform {

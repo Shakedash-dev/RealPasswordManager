@@ -1,4 +1,4 @@
-# RPS wire protocol v1 (as implemented)
+# RPM wire protocol v1 (as implemented)
 
 Fills in details that ARCHITECTURE.md section 5/6 leaves open. Does not change the design.
 
@@ -7,7 +7,7 @@ Fills in details that ARCHITECTURE.md section 5/6 leaves open. Does not change t
 ```
 TCP
  └ frame        u16 BE length | bytes            (1..65535; one frame = one Noise message)
-   └ Noise      Noise_IK / Noise_IKpsk2 _25519_ChaChaPoly_SHA256, prologue "RPS/1"
+   └ Noise      Noise_IK / Noise_IKpsk2 _25519_ChaChaPoly_SHA256, prologue "RPM/1"
      └ chunk    flag u8 (1 = more, 0 = final) | data   (data <= 65518)
        └ app    u32 BE json_len | JSON object (<= 64 KiB) | binary body
 ```
@@ -40,13 +40,13 @@ in its trusted-host list. So an unknown host gets no keeper response bytes at al
 
 Added after the first device test, at the user's request. The phone also shows its address and
 a 16-character code (`ABCD-EFGH-2345-WXYZ`, 80 random bits, RFC 4648 base32). On input, case,
-spaces and dashes are ignored, and 0/1/8 are read as O/I/B. The user runs `rps pair` and types both.
+spaces and dashes are ignored, and 0/1/8 are read as O/I/B. The user runs `realpm pair` and types both.
 
 1. Host connects with first frame `3` (no msg1). If a pairing offer is open, the keeper answers
    one frame holding its 32-byte static key and closes. With no offer open it closes silently.
    This key is unauthenticated.
 2. Host reconnects with mode 4: the same IKpsk2 flow as above, with
-   `psk = SHA-256("rps-pair-code-v1" | normalized code)`.
+   `psk = SHA-256("rpm-pair-code-v1" | normalized code)`.
    - A man in the middle who swapped the key in step 1 cannot build msg2 without the psk, so
      the host's handshake fails.
    - A successful msg2 proves the keeper holds both the code and the key's private half.
@@ -71,7 +71,7 @@ Errors: `{"ok":false,"error":{"code":..,"message":..}}` with codes
 | `unwrap` | `entry_id`, `reason`? | blob header (or whole blob) | DEK, 32 bytes |
 | `reveal` | `entry_id`, `reason`? | whole blob | - (`shown_on_phone`: true); the phone displays it |
 
-The host encrypts and decrypts (`rps_core/lib/src/host_crypto.dart`): for `add` it makes a random DEK, sends it in
+The host encrypts and decrypts (`rpm_core/lib/src/host_crypto.dart`): for `add` it makes a random DEK, sends it in
 `wrap`, and builds the blob itself with `sealBlob(entry_id, type, wrapped_dek, dek, plaintext, recovery_wrap)`,
 where `recovery_wrap = HPKE(recovery_pub, DEK)` when the phone returned a key. For `get`/`show` it sends the
 header in `unwrap` and opens the blob with the returned DEK. The blob format is unchanged, so blobs created when
@@ -82,7 +82,7 @@ the phone did the encryption still open. The phone never receives or returns a h
 | `add_recovery` | `entry_id`, `reason`? | blob header | recovery wrap = HPKE(recovery_pub, DEK), for entries made before the phrase |
 | `restore` | `entry_id`, `type`, `label`, `release`?, `reason`? | recovery wrap | - . Only during a restore session; `bad_request` `exists` if the entry is already on this phone, `mismatch` if the wrap is not for this phrase |
 
-Keeper rules (all enforced in `rps_core/lib/src/keeper.dart`, tested in `keeper_test.dart`):
+Keeper rules (all enforced in `rpm_core/lib/src/keeper.dart`, tested in `keeper_test.dart`):
 - Prompt label and host name come from the phone's registry / pairing record. `reason` is shown as
   untrusted "host says" text, control chars stripped, 200 chars max.
 - Before prompting: blob header must parse, its `entry_id` and `type` must match the registry.
@@ -98,20 +98,20 @@ Keeper rules (all enforced in `rps_core/lib/src/keeper.dart`, tested in `keeper_
 ## Recovery phrase, backup and restore
 
 - **Phrase**: 24 BIP39 English words = 256-bit entropy + first byte of SHA-256(entropy) as checksum (BIP39
-  layout; the BIP39 PBKDF2 seed is not used). Keypair = `HpkeKeyPair.derive(utf8("RPS recovery phrase v1") ||
+  layout; the BIP39 PBKDF2 seed is not used). Keypair = `HpkeKeyPair.derive(utf8("RPM recovery phrase v1") ||
   entropy)` (RFC 9180 DeriveKeyPair, X25519). Pinned test vector: all-zero entropy -> public key
   `664d21755c985840e7d6be880c9a17e3b963ec43e0a6b3d71f30c986e94a681d`.
 - Made on the phone at first run; only the public key is stored. Setting it is one-way: the same key again is a
   no-op, a different key is refused.
 - **Recovery wrap**: `HPKE(recovery_pub, DEK)`, RFC 9180 base mode, DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 /
-  ChaCha20-Poly1305, info = "RPS1 recovery", aad = `magic | version | entry_id`. Put in the blob header by `add`;
+  ChaCha20-Poly1305, info = "RPM1 recovery", aad = `magic | version | entry_id`. Put in the blob header by `add`;
   for older entries `add_recovery` returns it and the host keeps it in `index.json` (`recovery_wrap`, base64).
-- **Backup file** (`rps backup FILE`, mode 0600): JSON `{"rps_backup":1, "created", "entries":[index entry +
-  "blob": base64]}`. No `host.json` (host identity) or `keeper.json` (pairing). `rps restore-backup FILE` needs an
+- **Backup file** (`realpm backup FILE`, mode 0600): JSON `{"rpm_backup":1, "created", "entries":[index entry +
+  "blob": base64]}`. No `host.json` (host identity) or `keeper.json` (pairing). `realpm restore-backup FILE` needs an
   empty store and checks each blob header's entry id and type against its index entry.
 - **Restore session**: typing the phrase on the phone calls `beginRestore`: sets the recovery public key (same
   rule as above) and holds the private key in memory for 30 minutes or until the user taps Finish, then wipes it.
-  `rps restore` sends one `restore` per entry that has a recovery wrap. The phone opens it, creates a new K_e,
+  `realpm restore` sends one `restore` per entry that has a recovery wrap. The phone opens it, creates a new K_e,
   wraps the DEK (one biometric per entry) and stores the new wrapped DEK in its registry (`wrapped_dek`), which is
   used instead of the blob header's from then on. Host blobs are not changed. `restore` skips the per-minute host
   prompt limit. Policy = the type's default, made `phone_only` if the host asks; the prompt shows label, type and
@@ -128,13 +128,13 @@ if the chain does not verify. The last 2000 records are kept.
 
 Replaces direct TCP between host and keeper (ARCHITECTURE.md section 5). Everything inside Noise is unchanged:
 the relay carries the same u16-length-prefixed frame stream a TCP socket would.
-Code: `packages/rps_core/lib/src/relay.dart`, `ntfy.dart`.
+Code: `packages/rpm_core/lib/src/relay.dart`, `ntfy.dart`.
 
-Relay: ntfy-compatible HTTP pub/sub, default `https://ntfy.sh`, configurable (`rps --relay URL`, or a QR naming
+Relay: ntfy-compatible HTTP pub/sub, default `https://ntfy.sh`, configurable (`realpm --relay URL`, or a QR naming
 another relay). Publish = `POST {relay}/{topic}` with headers `Cache: no` (the server keeps no copy, so only live
 subscribers get it) and `Firebase: no`. Subscribe = streaming `GET {relay}/{t1,t2,...}/json`. The keeper keeps one
 open for all its hosts' topics; the host opens one for the duration of one command, and subscribes before it sends.
-Topic names: `rps-` + 26 base32 characters (128 random bits).
+Topic names: `rpm-` + 26 base32 characters (128 random bits).
 
 Relay message body (UTF-8 JSON, under ntfy's 4096-byte limit):
 
@@ -156,9 +156,9 @@ Relay message body (UTF-8 JSON, under ntfy's 4096-byte limit):
 
 Pairing over the relay:
 
-1. Host makes a random 16-character base32 code (80 bits) and shows a QR `rps2:CODE` (or `rps2:CODE@relay-url`),
+1. Host makes a random 16-character base32 code (80 bits) and shows a QR `rpm2:CODE` (or `rpm2:CODE@relay-url`),
    plus the code as text for a phone without a camera.
-   psk = SHA256("rps-pair-psk-v2|" + CODE). Pairing topic = `rps-` + base32(SHA256("rps-pair-topic-v2|" + CODE))
+   psk = SHA256("rpm-pair-psk-v2|" + CODE). Pairing topic = `rpm-` + base32(SHA256("rpm-pair-topic-v2|" + CODE))
    cut to 26 characters; `{topic}-h` is host to keeper, `{topic}-k` keeper to host.
 2. Phone posts `{"v":2,"keeper_pub":hex}` to `{topic}-k`.
 3. Host runs IKpsk2 (mode 2) to that key over the pairing topics, then sends

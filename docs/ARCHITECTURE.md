@@ -1,4 +1,4 @@
-# RPS - Architecture
+# RPM - Architecture
 
 Goal: an infostealer on the **host** (laptop) must not get your vault by waiting for you to unlock it.
 Model: secrets are ciphertext on the host. Keys live on the **keeper** (phone) and each secret needs its own
@@ -6,6 +6,10 @@ user-approved key operation. Attacker needs both devices, and gets only what you
 Encryption and decryption happen on the device that uses the secret, normally the host: the host types the secret,
 encrypts it, and later decrypts it. The phone only wraps and unwraps a per-secret key and never sees host-released
 secrets (owner's decision, Dec 2026; before that the phone encrypted and decrypted).
+
+Name: RPM, Real Password Manager (owner's decision, Dec 2026; earlier drafts said RPS). The command-line tool is
+`realpm`, because `rpm` is the system package manager on Red Hat-family Linux. The rename covers the protocol and
+crypto labels, file formats, store folder and app ids too, so installs and data from before it are not compatible.
 
 ## 1. Threat model
 
@@ -38,15 +42,15 @@ Known residual risks (accepted, documented):
 ## 2. Components
 
 ```
-packages/rps_core     pure Dart. Formats, envelope crypto, Noise, protocol, keeper logic. No I/O of its own.
-packages/rps_ui       shared Flutter design: theme (cobalt, Red Hat fonts), widgets, Split Key logo.
-apps/host             local store + `RpsHost` (every host operation) + the `rps` CLI on top of it.
-apps/desktop          Flutter desktop app (Linux first; Windows, macOS built in CI) on the same `RpsHost`.
+packages/rpm_core     pure Dart. Formats, envelope crypto, Noise, protocol, keeper logic. No I/O of its own.
+packages/rpm_ui       shared Flutter design: theme (cobalt, Red Hat fonts), widgets, Split Key logo.
+apps/host             local store + `RpmHost` (every host operation) + the `realpm` CLI on top of it.
+apps/desktop          Flutter desktop app (Linux first; Windows, macOS built in CI) on the same `RpmHost`.
 apps/keeper           Flutter (Android first, iOS later). UI, pairing, approval, Keystore bridge.
 docs/                 this file
 ```
 
-Keeper logic (registry, policies, request handling) lives in `rps_core` behind a `KeyVault` interface so it is
+Keeper logic (registry, policies, request handling) lives in `rpm_core` behind a `KeyVault` interface so it is
 testable without a phone. Android supplies `AndroidKeystoreVault` (Kotlin platform channel). Tests use `SoftwareVault`.
 
 ## 3. Key hierarchy
@@ -64,14 +68,14 @@ after approval and returns it; the host decrypts. Only the blob header (wrapped 
 file costs the same relay traffic as a password. A DEK opens exactly one blob, so releasing it to the host exposes no
 more than releasing that blob's plaintext.
 Exceptions, decrypted on the phone: TOTP seeds (the phone computes codes; the seed is never released) and
-`phone_only` entries or `rps show --show-on-phone` (shown on the phone, nothing returned).
+`phone_only` entries or `realpm show --show-on-phone` (shown on the phone, nothing returned).
 
 No master key exists on any device. The offline recovery phrase can open every DEK when combined with the host blobs (section 8).
 
-## 4. Blob format (`.rpsblob`, stored on host)
+## 4. Blob format (`.rpmblob`, stored on host)
 
 ```
-magic "RPS1" | version u8 | entry_id 16B | type u8 | chunk_size u32 | wrapped_dek (len-prefixed)
+magic "RPM1" | version u8 | entry_id 16B | type u8 | chunk_size u32 | wrapped_dek (len-prefixed)
 | [recovery_wrap (len-prefixed, optional)] | chunks...
 ```
 - Header is authenticated: header bytes are AAD of every chunk (blocks swapping/truncating/reordering).
@@ -91,9 +95,9 @@ data, after restarts) with no addresses and no re-pairing.
 - **Topics**: per paired host, two random 128-bit topic names (host->keeper, keeper->host), chosen by the host and
   sent inside the encrypted `pair_hello`, then stored on both sides. Knowing a topic lets someone read ciphertext or post junk; junk from an unknown host static is
   dropped before any prompt, as before.
-- **Sessions over the relay**: every relay message carries `{sid, seq, data}`. `sid` is random per `rps` invocation, so
+- **Sessions over the relay**: every relay message carries `{sid, seq, data}`. `sid` is random per `realpm` invocation, so
   several commands can run at once; `seq` orders chunks. Frames are split to fit the relay's message limit.
-- **Pairing** (once): `rps pair` prints a QR in the terminal = `{host_pub, one-time 32B psk, relay, pair_topic, name}`
+- **Pairing** (once): `realpm pair` prints a QR in the terminal = `{host_pub, one-time 32B psk, relay, pair_topic, name}`
   plus the same as a 16-character code for phones without a working camera. The phone scans it (or the user types
   the code) and posts its keeper public key to `pair_topic`. The host then runs IKpsk2 to that key with the psk; a
   relay that swapped the key cannot finish msg2 without the psk. The user confirms the computer's name and 2-digit
@@ -122,27 +126,27 @@ Types: `password`, `totp`, `note`, `seed_phrase`, `file`, `bytes`.
 
 ## 7. Host
 
-- Store: `~/.local/share/rps/` -> `index.json` (id, label, type, tags, url, created) + `blobs/<id>.rpsblob`. Mode 0700/0600.
+- Store: `~/.local/share/rpm/` -> `index.json` (id, label, type, tags, url, created) + `blobs/<id>.rpmblob`. Mode 0700/0600.
 - No secret ever cached. Plaintext buffers zeroed after use (best effort in Dart).
 - Sinks for host-released secrets: `--stdout`, `--clip` (auto-clear 15 s), `--type` (xdotool/ydotool), `--out FILE` (0600).
-- `rps show` (text types) displays the host-released plaintext in the terminal's alternate screen and clears it on
+- `realpm show` (text types) displays the host-released plaintext in the terminal's alternate screen and clears it on
   Enter, Ctrl-C or after 30 s, so it is not left in scrollback (owner's choice, Dec 2026; earlier `show` displayed on
-  the phone). `rps show --show-on-phone` uses reveal mode `phone`: the phone displays it and nothing is sent back.
+  the phone). `realpm show --show-on-phone` uses reveal mode `phone`: the phone displays it and nothing is sent back.
   TOTP seeds and `phone_only` entries always go to the phone.
   Browser extension via native messaging is a later milestone.
-- `rps` never has a "list all secrets" command. `rps ls` lists labels only.
+- `realpm` never has a "list all secrets" command. `realpm ls` lists labels only.
 
 ### Desktop app
 
 Owner's decision, Dec 2026: the host gets a desktop app (Flutter desktop, Linux first, built for Windows and macOS too)
-and the CLI stays. Both call the same `RpsHost` API on the same store, so a computer is paired once for both (except on
+and the CLI stays. Both call the same `RpmHost` API on the same store, so a computer is paired once for both (except on
 macOS, where the sandboxed app keeps its own store inside its container). The app adds no new protocol and no new
 trust: it never caches plaintext, decrypts one entry per approval, and wipes the buffer after use.
 
 - Reveal shows the password for 30 s; Copy puts it on the clipboard and clears it after 20 s if it is still there
   (clipboard managers may keep their own history: outside our control).
 - Every phone round trip shows a full-window overlay with the match code the phone shows.
-- File entries are saved through the same 0600-before-write path as `rps get --out`.
+- File entries are saved through the same 0600-before-write path as `realpm get --out`.
 - The password generator uses `Random.secure()`, drops look-alike characters and keeps every enabled class.
 - `apps/host/tool/demo_phone.dart` is a development-only simulated phone (keys in process memory). Never ship it.
 
@@ -155,21 +159,21 @@ posture stays 2-of-4: **(phone OR phrase) AND (host OR host backup)**. Nothing o
 nothing on the host expects the phrase.
 
 - **Recovery phrase**: 24 words from the BIP39 English list (256-bit entropy + 8-bit checksum). The keypair is
-  `HPKE X25519 derive("RPS recovery phrase v1" || entropy)`. Created on the phone at first run, shown once
+  `HPKE X25519 derive("RPM recovery phrase v1" || entropy)`. Created on the phone at first run, shown once
   (screenshots and a Copy button allowed: the owner decides how to store it, Dec 2026), 3 words checked back, then wiped: the phone keeps only the public key. The app shows
   nothing else until this is done, and `wrap` is refused until it is. The phrase cannot be changed or turned off
-  (a swap would split secrets across two phrases). RPS never asks for it on a host.
-- **Every new blob** carries `recovery_wrap = HPKE(recovery_pub, DEK)`, info `RPS1 recovery`, aad = the K_e wrap AAD.
+  (a swap would split secrets across two phrases). RPM never asks for it on a host.
+- **Every new blob** carries `recovery_wrap = HPKE(recovery_pub, DEK)`, info `RPM1 recovery`, aad = the K_e wrap AAD.
   The host builds it from the public key in the `wrap` answer, so no extra prompt. Entries made before the phrase get
-  it via `rps add-recovery` (one prompt each); the wrap is then kept in `index.json`.
-- **Host backup**: `rps backup FILE` writes index + blobs (no host identity, no pairing keys) to one 0600 file. Store
-  it wherever you trust; it is ciphertext and useless without the phone or the phrase. `rps ls`/`rps add` warn when
+  it via `realpm add-recovery` (one prompt each); the wrap is then kept in `index.json`.
+- **Host backup**: `realpm backup FILE` writes index + blobs (no host identity, no pairing keys) to one 0600 file. Store
+  it wherever you trust; it is ciphertext and useless without the phone or the phrase. `realpm ls`/`realpm add` warn when
   the backup is older than the last change.
-- **Lost host**: on the new host `rps restore-backup FILE` (empty store only), then `rps pair`. The phone's keys and
+- **Lost host**: on the new host `realpm restore-backup FILE` (empty store only), then `realpm pair`. The phone's keys and
   registry are unchanged, so everything works again.
 - **Lost phone**: on the new phone choose Restore and type the phrase. The phone holds the phrase's private key in
-  memory only, for 30 minutes or until Finish. On the host (with its store or a restored backup) `rps pair`, then
-  `rps restore`: for each entry the phone opens the recovery wrap, makes a new K_e, approves with biometric and keeps
+  memory only, for 30 minutes or until Finish. On the host (with its store or a restored backup) `realpm pair`, then
+  `realpm restore`: for each entry the phone opens the recovery wrap, makes a new K_e, approves with biometric and keeps
   the new wrapped DEK in its own registry, so host blobs stay byte-identical. `restore` is exempt from the
   per-minute prompt limit (one prompt per entry).
 - Trade-off: phrase + host blobs = everything. That is the accepted cost of not losing data.

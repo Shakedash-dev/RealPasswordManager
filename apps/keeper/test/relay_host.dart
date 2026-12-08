@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_keeper/keeper_controller.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_keeper/keeper_controller.dart';
 
-/// What the CLI does for `rps pair`, with [phoneScans] standing in for the
+/// What the CLI does for `realpm pair`, with [phoneScans] standing in for the
 /// phone reading the QR. Returns a ready client plus what the host stores.
 class HostSide {
   final Relay relay;
@@ -17,7 +17,7 @@ class HostSide {
       HostSide(relay, await NoiseKeyPair.generate());
 
   /// Pairs with the phone; [scan] gets the QR text the phone would read.
-  Future<RpsClient> pair(
+  Future<RpmClient> pair(
     Future<void> Function(String qr) scan, {
     String name = 'laptop',
   }) async {
@@ -32,7 +32,7 @@ class HostSide {
       keeperPub = keys.current;
       h2k = randomRelayTopic();
       k2h = randomRelayTopic();
-      final (c, _) = await RpsClient.pair(
+      final (c, _) = await RpmClient.pair(
         await relayConnect(
           relay,
           outTopic: waiter.outTopic,
@@ -46,7 +46,7 @@ class HostSide {
           'relay': {'h2k': h2k, 'k2h': k2h},
         },
       );
-      // The keeper drops the pairing topics once paired, as `rps pair` does:
+      // The keeper drops the pairing topics once paired, as `realpm pair` does:
       // later requests use the host's own topics.
       await c.close();
     } finally {
@@ -55,7 +55,7 @@ class HostSide {
     return connect();
   }
 
-  Future<RpsClient> connect() async => RpsClient.connect(
+  Future<RpmClient> connect() async => RpmClient.connect(
     await relayConnect(relay, outTopic: h2k, inTopic: k2h),
     hostKey: key,
     keeperPub: keeperPub,
@@ -63,7 +63,7 @@ class HostSide {
 }
 
 /// Pairs [c] with a fresh host over [relay].
-Future<(HostSide, RpsClient)> pairController(
+Future<(HostSide, RpmClient)> pairController(
   KeeperController c,
   Relay relay, {
   String name = 'laptop',

@@ -14,8 +14,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install noiseprotocol
-      - name: rps_core
-        working-directory: packages/rps_core
+      - name: rpm_core
+        working-directory: packages/rpm_core
         run: dart pub get && dart analyze --fatal-infos && dart test
       - name: host
         working-directory: apps/host
@@ -43,7 +43,7 @@ jobs:
         working-directory: apps/desktop
         run: flutter pub get && flutter analyze && flutter test
   build:
-    # Desktop app + `rps` CLI for each OS. Only the Linux build is also run
+    # Desktop app + `realpm` CLI for each OS. Only the Linux build is also run
     # by hand; Windows and macOS builds are compiled here, not exercised.
     needs: [dart, desktop]
     strategy:
@@ -53,15 +53,15 @@ jobs:
           - os: ubuntu-latest
             target: linux
             bundle: build/linux/x64/release/bundle
-            exe: rps
+            exe: realpm
           - os: windows-latest
             target: windows
             bundle: build/windows/x64/runner/Release
-            exe: rps.exe
+            exe: realpm.exe
           - os: macos-latest
             target: macos
-            bundle: build/macos/Build/Products/Release/RPS.app
-            exe: rps
+            bundle: build/macos/Build/Products/Release/RPM.app
+            exe: realpm
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -74,19 +74,19 @@ jobs:
       - name: desktop app
         working-directory: apps/desktop
         run: flutter pub get && flutter build ${{ matrix.target }} --release
-      - name: rps CLI
+      - name: realpm CLI
         working-directory: apps/host
         shell: bash
         run: |
           dart pub get
           mkdir -p ../../out
-          dart compile exe bin/rps.dart -o ../../out/${{ matrix.exe }}
+          dart compile exe bin/realpm.dart -o ../../out/${{ matrix.exe }}
       - name: collect
         shell: bash
         run: |
-          mkdir -p out/rps-desktop
-          cp -R "apps/desktop/${{ matrix.bundle }}" out/rps-desktop/
+          mkdir -p out/rpm-desktop
+          cp -R "apps/desktop/${{ matrix.bundle }}" out/rpm-desktop/
       - uses: actions/upload-artifact@v4
         with:
-          name: rps-${{ matrix.target }}
+          name: rpm-${{ matrix.target }}
           path: out/

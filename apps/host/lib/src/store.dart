@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:rps_core/rps_core.dart';
+import 'package:rpm_core/rpm_core.dart';
 
 class StoreException implements Exception {
   final String message;
@@ -22,7 +22,7 @@ class IndexEntry {
   final Release release;
 
   /// HPKE(recovery_pub, DEK) for an entry made before the phone had a
-  /// recovery phrase (`rps add-recovery`). Newer blobs carry it in their
+  /// recovery phrase (`realpm add-recovery`). Newer blobs carry it in their
   /// header instead.
   final Uint8List? recoveryWrap;
 
@@ -116,27 +116,27 @@ class KeeperInfo {
   );
 }
 
-/// `$RPS_HOME` (default `~/.local/share/rps`):
+/// `$RPM_HOME` (default `~/.local/share/rpm`):
 ///   host.json    host Noise static key + name   (0600)
 ///   keeper.json  paired keeper pub + relay topics (0600)
 ///   index.json   labels/types/urls, no secrets   (0600)
-///   `blobs/<id>.rpsblob`                          (0600)
+///   `blobs/<id>.rpmblob`                          (0600)
 class HostStore {
   final Directory dir;
   HostStore(this.dir);
 
   static HostStore fromEnv(Map<String, String> env) {
-    final h = env['RPS_HOME'];
+    final h = env['RPM_HOME'];
     if (h != null && h.isNotEmpty) return HostStore(Directory(h));
     final xdg = env['XDG_DATA_HOME'];
     final home = env['HOME'] ?? env['USERPROFILE'];
     if (xdg != null && xdg.isNotEmpty) {
-      return HostStore(Directory('$xdg/rps'));
+      return HostStore(Directory('$xdg/rpm'));
     }
     if (home == null) {
-      throw StoreException('cannot find home directory; set RPS_HOME');
+      throw StoreException('cannot find home directory; set RPM_HOME');
     }
-    return HostStore(Directory('$home/.local/share/rps'));
+    return HostStore(Directory('$home/.local/share/rpm'));
   }
 
   File get _hostFile => File('${dir.path}/host.json');
@@ -272,7 +272,7 @@ class HostStore {
   int writeBackup(File out) {
     final entries = index;
     final j = {
-      'rps_backup': 1,
+      'rpm_backup': 1,
       'created': DateTime.now().toUtc().toIso8601String(),
       'entries': [
         for (final e in entries)
@@ -297,17 +297,17 @@ class HostStore {
     if (index.isNotEmpty) {
       throw StoreException(
         'this computer already has entries; restore a backup only into an '
-        'empty store (RPS_HOME)',
+        'empty store (RPM_HOME)',
       );
     }
     final Map<String, dynamic> j;
     try {
       j = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
     } catch (_) {
-      throw StoreException('${f.path} is not an RPS backup');
+      throw StoreException('${f.path} is not an RPM backup');
     }
-    if (j['rps_backup'] != 1 || j['entries'] is! List) {
-      throw StoreException('${f.path} is not an RPS backup');
+    if (j['rpm_backup'] != 1 || j['entries'] is! List) {
+      throw StoreException('${f.path} is not an RPM backup');
     }
     final entries = <IndexEntry>[];
     for (final raw in (j['entries'] as List).cast<Map>()) {
@@ -334,7 +334,7 @@ class HostStore {
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {
       throw StoreException('bad entry id');
     }
-    return File('${_blobs.path}/$id.rpsblob');
+    return File('${_blobs.path}/$id.rpmblob');
   }
 
   void addEntry(IndexEntry e, Uint8List blob) {
@@ -373,6 +373,6 @@ class HostStore {
         throw StoreException('id prefix "$query" is ambiguous');
       }
     }
-    throw StoreException('no entry "$query" (see `rps ls`)');
+    throw StoreException('no entry "$query" (see `realpm ls`)');
   }
 }

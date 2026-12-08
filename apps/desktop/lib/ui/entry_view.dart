@@ -5,9 +5,9 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_host/rps_host.dart';
-import 'package:rps_ui/rps_ui.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_host/rpm_host.dart';
+import 'package:rpm_ui/rpm_ui.dart';
 
 import '../controller.dart';
 import '../secret_clipboard.dart';
@@ -224,13 +224,13 @@ class _EntryViewState extends State<EntryView> {
                         const Pill(
                           'Phone only',
                           icon: Icons.phone_android_rounded,
-                          color: Rps.cobalt,
+                          color: Rpm.cobalt,
                         ),
                       if (c.covered(e))
                         const Pill(
                           'In recovery phrase',
                           icon: Icons.verified_user_outlined,
-                          color: Rps.green,
+                          color: Rpm.green,
                         )
                       else
                         Pill(
@@ -284,14 +284,14 @@ class _EntryViewState extends State<EntryView> {
         if (shown == null)
           Text(
             '•' * 14,
-            style: Rps.w(Rps.mono, 26, 600, spacing: 2, color: cs.outline),
+            style: Rpm.w(Rpm.mono, 26, 600, spacing: 2, color: cs.outline),
           )
         else ...[
           SelectableText(
             shown,
             key: const Key('revealed'),
-            style: Rps.w(
-              Rps.mono,
+            style: Rpm.w(
+              Rpm.mono,
               e.type == SecretType.password ? 24 : 17,
               600,
             ),
@@ -362,14 +362,14 @@ class _EntryViewState extends State<EntryView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (code == null)
-          Text('--- ---', style: Rps.code(40, color: cs.outline))
+          Text('--- ---', style: Rpm.code(40, color: cs.outline))
         else
           Row(
             children: [
               Text(
                 '${code.code.substring(0, code.code.length ~/ 2)} ${code.code.substring(code.code.length ~/ 2)}',
                 key: const Key('totp-code'),
-                style: Rps.code(40),
+                style: Rpm.code(40),
               ),
               const SizedBox(width: 18),
               SizedBox.square(

@@ -1,0 +1,31 @@
+name: rpm_ui
+description: RPM design system shared by the phone and desktop apps (theme, fonts, logo, widgets).
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.12.0
+  rpm_core:
+    path: ../rpm_core
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  fonts:
+    - family: RedHatDisplay
+      fonts:
+        - asset: fonts/RedHatDisplay.ttf
+    - family: RedHatText
+      fonts:
+        - asset: fonts/RedHatText.ttf
+    - family: RedHatMono
+      fonts:
+        - asset: fonts/RedHatMono.ttf

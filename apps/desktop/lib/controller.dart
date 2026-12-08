@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:rps_core/io.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_host/rps_host.dart';
+import 'package:rpm_core/io.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_host/rpm_host.dart';
 
 /// What the window shows while it waits for the phone.
 class Pending {
@@ -19,13 +19,13 @@ class Pending {
 }
 
 /// The desktop app's state. All crypto and phone traffic goes through
-/// [RpsHost], the same code the `rps` CLI runs, on the same store.
+/// [RpmHost], the same code the `realpm` CLI runs, on the same store.
 class DesktopController extends ChangeNotifier {
-  final RpsHost host;
+  final RpmHost host;
   DesktopController(this.host);
 
   factory DesktopController.fromEnvironment() =>
-      DesktopController(RpsHost(HostStore.fromEnv(Platform.environment)));
+      DesktopController(RpmHost(HostStore.fromEnv(Platform.environment)));
 
   List<IndexEntry> _entries = [];
   List<IndexEntry> get entries => _entries;
@@ -251,7 +251,7 @@ class DesktopController extends ChangeNotifier {
 /// User-readable text for anything an operation can throw.
 String describe(Object e) => switch (e) {
   HostException() => _cap(e.message),
-  RpsError() => _cap(explainRpsError(e)),
+  RpmError() => _cap(explainRpmError(e)),
   StoreException() => _cap(e.message),
   SocketException() =>
     'No connection (${e.message}). Check this computer\'s internet connection.',

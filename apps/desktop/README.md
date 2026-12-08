@@ -1,7 +1,7 @@
-# RPS desktop
+# RPM desktop
 
 Your secrets, encrypted on this computer, unlocked one at a time by your phone.
-Same store and same code (`RpsHost`) as the `rps` CLI, so pair once and use both.
+Same store and same code (`RpmHost`) as the `realpm` CLI, so pair once and use both.
 
 ## Run
 
@@ -16,12 +16,12 @@ flutter build linux --release
 ```
 
 ```bash
-build/linux/x64/release/bundle/rps-desktop
+build/linux/x64/release/bundle/rpm-desktop
 ```
 
-The store is `$RPS_HOME`, else `$XDG_DATA_HOME/rps`, else `~/.local/share/rps`.
+The store is `$RPM_HOME`, else `$XDG_DATA_HOME/rpm`, else `~/.local/share/rpm`.
 Windows and macOS builds come from CI (`.github/workflows/ci.yml`, artifacts
-`rps-windows`, `rps-macos`). They compile there but have not been run.
+`rpm-windows`, `rpm-macos`). They compile there but have not been run.
 
 ## Try it without a phone
 
@@ -29,11 +29,11 @@ Windows and macOS builds come from CI (`.github/workflows/ci.yml`, artifacts
 in memory, approves everything after 1.5 s):
 
 ```bash
-cd ../host && RPS_HOME=/tmp/rps-demo dart run tool/demo_phone.dart --samples
+cd ../host && RPM_HOME=/tmp/rpm-demo dart run tool/demo_phone.dart --samples
 ```
 
 ```bash
-RPS_HOME=/tmp/rps-demo build/linux/x64/release/bundle/rps-desktop
+RPM_HOME=/tmp/rpm-demo build/linux/x64/release/bundle/rpm-desktop
 ```
 
 ## Tests

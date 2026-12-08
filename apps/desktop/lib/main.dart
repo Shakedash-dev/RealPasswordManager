@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:rps_ui/rps_ui.dart';
+import 'package:rpm_ui/rpm_ui.dart';
 
 import 'controller.dart';
 import 'secret_clipboard.dart';
@@ -8,23 +8,23 @@ import 'ui/widgets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(RpsDesktopApp(controller: DesktopController.fromEnvironment()));
+  runApp(RpmDesktopApp(controller: DesktopController.fromEnvironment()));
 }
 
-class RpsDesktopApp extends StatefulWidget {
+class RpmDesktopApp extends StatefulWidget {
   final DesktopController controller;
   final ThemeMode themeMode;
-  const RpsDesktopApp({
+  const RpmDesktopApp({
     super.key,
     required this.controller,
     this.themeMode = ThemeMode.system,
   });
 
   @override
-  State<RpsDesktopApp> createState() => _RpsDesktopAppState();
+  State<RpmDesktopApp> createState() => _RpmDesktopAppState();
 }
 
-class _RpsDesktopAppState extends State<RpsDesktopApp> {
+class _RpmDesktopAppState extends State<RpmDesktopApp> {
   final _clipboard = SecretClipboard();
 
   @override
@@ -39,10 +39,10 @@ class _RpsDesktopAppState extends State<RpsDesktopApp> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     return MaterialApp(
-      title: 'RPS',
+      title: 'RPM',
       debugShowCheckedModeBanner: false,
-      theme: Rps.theme(Brightness.light),
-      darkTheme: Rps.theme(Brightness.dark),
+      theme: Rpm.theme(Brightness.light),
+      darkTheme: Rpm.theme(Brightness.dark),
       themeMode: widget.themeMode,
       // The phone overlay sits above every route, dialogs included.
       builder: (context, child) => ListenableBuilder(

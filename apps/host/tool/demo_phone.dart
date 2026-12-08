@@ -1,21 +1,21 @@
 // Development only: a simulated phone for trying the desktop app or the CLI
 // without a real one. Starts a local fake relay and an in-memory keeper that
-// approves every request after a short delay, pairs the store in RPS_HOME,
+// approves every request after a short delay, pairs the store in RPM_HOME,
 // and optionally adds sample secrets. NOT a security boundary: keys live in
 // this process's memory.
 //
-//   RPS_HOME=/tmp/rps-demo dart run tool/demo_phone.dart [--samples]
+//   RPM_HOME=/tmp/rpm-demo dart run tool/demo_phone.dart [--samples]
 //
-// Keep it running while you use `rps` or the desktop app with the same
-// RPS_HOME.
+// Keep it running while you use `realpm` or the desktop app with the same
+// RPM_HOME.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:rps_core/io.dart';
-import 'package:rps_core/rps_core.dart';
-import 'package:rps_host/rps_host.dart';
+import 'package:rpm_core/io.dart';
+import 'package:rpm_core/rpm_core.dart';
+import 'package:rpm_host/rpm_host.dart';
 
 class _Ui implements KeeperUi {
   @override
@@ -26,13 +26,14 @@ class _Ui implements KeeperUi {
 }
 
 Future<void> main(List<String> args) async {
-  final home = Platform.environment['RPS_HOME'];
+  final home = Platform.environment['RPM_HOME'];
   if (home == null) {
-    stderr.writeln('Set RPS_HOME to a throwaway folder.');
+    stderr.writeln('Set RPM_HOME to a throwaway folder.');
     exit(64);
   }
   final delay = Duration(
-    milliseconds: int.tryParse(Platform.environment['DEMO_DELAY_MS'] ?? '') ?? 1500,
+    milliseconds:
+        int.tryParse(Platform.environment['DEMO_DELAY_MS'] ?? '') ?? 1500,
   );
   final relay = await FakeNtfyServer.start(maxBody: 1 << 20);
   final keeper = Keeper(
@@ -53,7 +54,7 @@ Future<void> main(List<String> args) async {
   final listener = RelayKeeperListener(NtfyRelay(relay.url), keeper);
   await listener.start();
 
-  final host = RpsHost(HostStore(Directory(home)));
+  final host = RpmHost(HostStore(Directory(home)));
   final p = await host.pair(name: Platform.localHostname, relayUrl: relay.url);
   await listener.openInvite(PairInvite(p.invite.code, relay: relay.url));
   stdout.writeln('Paired: ${await p.done}');
@@ -61,11 +62,41 @@ Future<void> main(List<String> args) async {
   if (args.contains('--samples')) {
     final samples = [
       ('GitHub', SecretType.password, 'gh-Tr0ub4dor&3', 'github.com', ['work']),
-      ('Chase checking', SecretType.password, 'correct horse battery', 'chase.com', ['banking']),
-      ('AWS root', SecretType.totp, 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', null, ['work']),
-      ('Router admin', SecretType.password, 'admin-2391', '192.168.1.1', <String>[]),
-      ('Recovery codes', SecretType.note, 'a1b2-c3d4\ne5f6-g7h8', null, <String>[]),
-      ('Ledger', SecretType.seedPhrase, 'abandon ability able about above absent', null, <String>[]),
+      (
+        'Chase checking',
+        SecretType.password,
+        'correct horse battery',
+        'chase.com',
+        ['banking'],
+      ),
+      (
+        'AWS root',
+        SecretType.totp,
+        'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
+        null,
+        ['work'],
+      ),
+      (
+        'Router admin',
+        SecretType.password,
+        'admin-2391',
+        '192.168.1.1',
+        <String>[],
+      ),
+      (
+        'Recovery codes',
+        SecretType.note,
+        'a1b2-c3d4\ne5f6-g7h8',
+        null,
+        <String>[],
+      ),
+      (
+        'Ledger',
+        SecretType.seedPhrase,
+        'abandon ability able about above absent',
+        null,
+        <String>[],
+      ),
     ];
     for (final (label, type, secret, url, tags) in samples) {
       await host.add(
