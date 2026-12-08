@@ -9,11 +9,11 @@ Uint8List b(String s) => Uint8List.fromList(utf8.encode(s));
 class TestUi implements KeeperUi {
   bool confirmAnswer = true;
 
-  /// Where the "user" reads the code from (the computer's screen). Set by
+  /// Where the "user" reads the number from (the computer's screen). Set by
   /// [Rig]. [codeAnswer] overrides it (null result = cancel).
   String? Function()? codeSource;
-  String? Function(Prompt p, int attempt)? codeAnswer;
-  final codePrompts = <(Prompt, int)>[];
+  String? Function(Prompt p, List<String> choices)? codeAnswer;
+  final codePrompts = <(Prompt, List<String>)>[];
   final confirms = <Prompt>[];
   final shown = <(Prompt, String)>[];
 
@@ -29,10 +29,10 @@ class TestUi implements KeeperUi {
   }
 
   @override
-  Future<String?> enterCode(Prompt p, {required int attempt}) async {
-    codePrompts.add((p, attempt));
+  Future<String?> pickCode(Prompt p, List<String> choices) async {
+    codePrompts.add((p, choices));
     final a = codeAnswer;
-    return a != null ? a(p, attempt) : codeSource?.call();
+    return a != null ? a(p, choices) : codeSource?.call();
   }
 }
 

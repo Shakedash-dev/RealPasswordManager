@@ -26,15 +26,15 @@ class RigUi implements KeeperUi {
 
   /// The simulated user reads the code off the computer's screen.
   String? Function()? codeSource;
-  final typed = <String>[];
+  final picked = <String>[];
 
   /// How long the simulated user takes to type the code.
   Duration typing = Duration.zero;
   @override
-  Future<String?> enterCode(Prompt p, {required int attempt}) async {
+  Future<String?> pickCode(Prompt p, List<String> choices) async {
     if (typing > Duration.zero) await Future<void>.delayed(typing);
     final c = codeSource?.call();
-    if (c != null) typed.add(c);
+    if (c != null) picked.add(c);
     return c;
   }
 }

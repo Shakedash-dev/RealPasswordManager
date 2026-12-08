@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rpm_ui/rpm_ui.dart';
 import 'package:rpm_core/rpm_core.dart';
@@ -292,26 +291,26 @@ class _ApprovalScreenState extends State<ApprovalScreen> {
   }
 }
 
-/// The user types the code the computer shows for this request. The phone
-/// made it and sent it only to the computer, so a request the user did not
-/// start has a code they cannot know. Returns the typed code, or null.
-class CodeEntryScreen extends StatefulWidget {
+/// The user taps the number the computer shows, among three. The phone made
+/// it and sent it only to the computer, so a request the user did not start
+/// shows a number they cannot know. One try. Returns the tapped number, or
+/// null on cancel or timeout.
+class CodePickScreen extends StatefulWidget {
   final Prompt prompt;
-  final int attempt;
+  final List<String> choices;
   final Duration timeout;
-  const CodeEntryScreen({
+  const CodePickScreen({
     super.key,
     required this.prompt,
-    required this.attempt,
+    required this.choices,
     required this.timeout,
   });
 
   @override
-  State<CodeEntryScreen> createState() => _CodeEntryScreenState();
+  State<CodePickScreen> createState() => _CodePickScreenState();
 }
 
-class _CodeEntryScreenState extends State<CodeEntryScreen> {
-  final _c = TextEditingController();
+class _CodePickScreenState extends State<CodePickScreen> {
   Timer? _t;
   late int _left = widget.timeout.inSeconds;
 
@@ -333,7 +332,6 @@ class _CodeEntryScreenState extends State<CodeEntryScreen> {
   @override
   void dispose() {
     _t?.cancel();
-    _c.dispose();
     super.dispose();
   }
 
@@ -342,8 +340,6 @@ class _CodeEntryScreenState extends State<CodeEntryScreen> {
     final p = widget.prompt;
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
-    final wrong = widget.attempt > 1;
-    final ready = _c.text.length == requestCodeDigits;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -359,36 +355,37 @@ class _CodeEntryScreenState extends State<CodeEntryScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Type the code shown on ${p.hostName}',
+                  'Tap the number shown on ${p.hostName}',
                   style: t.titleSmall,
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  key: const Key('code-input'),
-                  controller: _c,
-                  autofocus: true,
-                  keyboardType: TextInputType.number,
-                  textAlign: TextAlign.center,
-                  maxLength: requestCodeDigits,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  style: Rpm.code(40),
-                  decoration: InputDecoration(
-                    counterText: '',
-                    hintText: '0' * requestCodeDigits,
-                    hintStyle: Rpm.code(40, color: cs.outlineVariant),
-                    errorText: wrong
-                        ? 'Wrong code. ${requestCodeAttempts - widget.attempt + 1} '
-                              'tries left.'
-                        : null,
-                  ),
-                  onChanged: (_) => setState(() {}),
-                  onSubmitted: (v) {
-                    if (v.length == requestCodeDigits) _close(v);
-                  },
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    for (final (i, c) in widget.choices.indexed) ...[
+                      if (i > 0) const SizedBox(width: 12),
+                      Expanded(
+                        child: SizedBox(
+                          height: 88,
+                          child: OutlinedButton(
+                            key: Key('pick-$c'),
+                            style: OutlinedButton.styleFrom(
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              side: BorderSide(color: cs.outline, width: 1.5),
+                            ),
+                            onPressed: () => _close(c),
+                            child: Text(c, style: Rpm.code(36)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
                 Text(
-                  'No code on ${p.hostName}? You did not start this: cancel.',
+                  'None of them on ${p.hostName}? You did not start this: '
+                  'cancel.',
                   style: t.bodySmall?.copyWith(color: cs.secondary),
                 ),
               ],
@@ -396,26 +393,13 @@ class _CodeEntryScreenState extends State<CodeEntryScreen> {
           ),
           footer: Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-            child: Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    key: const Key('deny'),
-                    onPressed: () => _close(null),
-                    child: const Text('Cancel'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  flex: 2,
-                  child: FilledButton.icon(
-                    key: const Key('code-submit'),
-                    onPressed: ready ? () => _close(_c.text) : null,
-                    icon: const Icon(Icons.arrow_forward_rounded),
-                    label: const Text('Continue'),
-                  ),
-                ),
-              ],
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                key: const Key('deny'),
+                onPressed: () => _close(null),
+                child: const Text('Cancel'),
+              ),
             ),
           ),
         ),

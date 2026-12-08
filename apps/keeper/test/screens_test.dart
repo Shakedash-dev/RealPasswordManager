@@ -27,7 +27,7 @@ class _Ui implements KeeperUi {
   /// The "user" reads the code off the computer.
   KeeperController? c;
   @override
-  Future<String?> enterCode(Prompt p, {required int attempt}) async =>
+  Future<String?> pickCode(Prompt p, List<String> choices) async =>
       c?.keeper.debugLastCode;
   @override
   Future<bool> confirm(Prompt p) async => true;
@@ -90,13 +90,13 @@ void main() {
     );
   });
 
-  testWidgets('code entry', (t) async {
+  testWidgets('number pick', (t) async {
     await shot(
       t,
-      'code_entry',
-      CodeEntryScreen(
+      'code_pick',
+      CodePickScreen(
         prompt: reveal,
-        attempt: 1,
+        choices: const ['37', '05', '81'],
         timeout: Duration(seconds: 60),
       ),
     );

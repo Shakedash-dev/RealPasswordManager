@@ -31,7 +31,7 @@ class Prompt {
   final String hostName; // from pairing record, not from the request
   final String? hostNote; // untrusted free text from the host
 
-  /// The random code the computer shows for this request, once issued.
+  /// The number the computer showed, once the user picked it on the phone.
   String? code;
 
   Prompt({
@@ -54,11 +54,7 @@ class Prompt {
   };
 
   String get subtitle {
-    final b = StringBuffer(
-      code == null
-          ? 'Requested by $hostName'
-          : 'Code $code - check that $hostName shows the same',
-    );
+    final b = StringBuffer('Requested by $hostName');
     if (hostNote != null && hostNote!.isNotEmpty) {
       b.write(' - host says: "$hostNote"');
     }

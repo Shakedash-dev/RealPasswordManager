@@ -10,16 +10,12 @@ import 'package:rpm_host/rpm_host.dart';
 class Pending {
   final String title;
 
-  /// The random code the phone made, once the request reaches it.
+  /// The random number the phone made, once the request reaches it.
   final String? code;
-
-  /// True: the user types [code] on the phone (add, delete). False: the
-  /// phone shows it too and the user compares (viewing).
-  final bool typed;
 
   /// Progress text for multi-entry operations ("3 of 12").
   final String? progress;
-  const Pending(this.title, {this.code, this.progress, this.typed = false});
+  const Pending(this.title, {this.code, this.progress});
 }
 
 /// The desktop app's state. All crypto and phone traffic goes through
@@ -75,22 +71,16 @@ class DesktopController extends ChangeNotifier {
   /// failure. One operation at a time.
   Future<T?> _run<T>(
     String title,
-    Future<T> Function(void Function(String code) onCode) op, {
-    bool typed = false,
-  }) async {
+    Future<T> Function(void Function(String code) onCode) op,
+  ) async {
     if (busy) return null;
     error = null;
-    _set(Pending(title, typed: typed));
+    _set(Pending(title));
     try {
       final r = await op((code) {
         if (pending != null) {
           _set(
-            Pending(
-              pending!.title,
-              code: code,
-              progress: pending!.progress,
-              typed: pending!.typed,
-            ),
+            Pending(pending!.title, code: code, progress: pending!.progress),
           );
         }
       });
@@ -166,7 +156,6 @@ class DesktopController extends ChangeNotifier {
       phoneOnly: phoneOnly,
       onMatchCode: code,
     ),
-    typed: true,
   );
 
   /// Plaintext decrypted here, or null (shown on the phone, or failed:
@@ -185,7 +174,6 @@ class DesktopController extends ChangeNotifier {
       await _run(
         'Confirm deleting "${e.label}" on ${phone?.name}',
         (code) => host.delete(e, localIfUnknown: true, onMatchCode: code),
-        typed: true,
       ) !=
       null;
 

@@ -26,17 +26,17 @@ abstract interface class KeeperUi {
   /// Display a phone_only secret on screen. Must not return the plaintext.
   Future<void> showSecret(Prompt p, Uint8List plaintext);
 
-  /// Ask the user to type the code the computer is showing for [p]. Returns
-  /// what they typed, or null if they cancelled. [attempt] counts from 1;
-  /// above 1 the previous entry was wrong. Never shows the code itself.
-  Future<String?> enterCode(Prompt p, {required int attempt});
+  /// Ask the user which of [choices] the computer is showing for [p].
+  /// Returns the one they tapped, or null if they cancelled. Must not mark
+  /// which choice is right.
+  Future<String?> pickCode(Prompt p, List<String> choices);
 }
 
-/// Digits in the per-request code the user types on the phone.
-const requestCodeDigits = 4;
+/// Digits in the per-request number shown on the computer.
+const requestCodeDigits = 2;
 
-/// Wrong codes allowed per request before it is denied.
-const requestCodeAttempts = 3;
+/// Numbers the phone offers; one is the computer's.
+const requestCodeChoices = 3;
 
 /// QR payload for pairing. psk is single-use and expires.
 class PairingOffer {
@@ -332,20 +332,18 @@ class Keeper {
   /// Runs a prompting operation under the global prompt lock with host
   /// limits applied, and counts denials toward a lockout.
   ///
-  /// With [code], a random code is sent to the computer (see [_codeGate]):
-  /// typed on the phone if [typed], otherwise shown on the phone's prompt
-  /// for the user to compare.
+  /// With [code], the user first picks the computer's number on the phone
+  /// (see [_codeGate]).
   Future<T> _guarded<T>(
     TrustedHost host,
     EntryRecord? rec,
     Future<T> Function() f, {
     Prompt? code,
-    bool typed = true,
   }) => _exclusive(() async {
     _hostGate(host);
     if (rec != null) _rateCheck(rec);
     try {
-      if (code != null) await _codeGate(code, host, typed: typed);
+      if (code != null) await _codeGate(code, host);
       final v = await f();
       if (host.denials != 0) {
         host.denials = 0;
@@ -420,37 +418,57 @@ class Keeper {
   /// computer's screen.
   String? get debugLastCode => _lastCode;
 
-  /// The phone makes a fresh random code, sends it to the computer inside
-  /// the encrypted channel, and the user types it on the phone. A request
-  /// injected by other software on the computer gets its own code, which is
-  /// not the one on the user's screen, so the user cannot approve it by
-  /// accident. Wrong or cancelled = denied.
-  ///
-  /// Not [typed] (viewing a secret, owner's decision Dec 2026): the code is
-  /// put on the prompt instead ([Prompt.code]) and the user compares it with
-  /// the computer's screen before the fingerprint. Weaker: easy to approve
-  /// without looking.
-  Future<void> _codeGate(
-    Prompt p,
-    TrustedHost host, {
-    bool typed = true,
-  }) async {
-    final digits = _random(requestCodeDigits);
-    final code = digits.map((d) => '${d % 10}').join();
-    // d % 10 over a byte is biased (256 = 25*10 + 6); reject and redraw.
-    if (digits.any((d) => d >= 250)) return _codeGate(p, host, typed: typed);
+  /// The phone makes a fresh random 2-digit number, sends it to the
+  /// computer inside the encrypted channel, and offers it on the phone among
+  /// two other random numbers in random order (as Google sign-in does). The
+  /// user taps the one their computer shows, then approves with the
+  /// fingerprint. A request injected by other software on the computer gets
+  /// its own number, which is not the one on the user's screen. One try:
+  /// a wrong pick or cancel = denied. Owner's decision, Dec 2026 (replaces
+  /// typing a 4-digit code): someone tapping without looking passes 1 in 3.
+  Future<void> _codeGate(Prompt p, TrustedHost host) async {
+    final picked = <String>[];
+    while (picked.length < requestCodeChoices) {
+      final c = _randomNumber();
+      if (!picked.contains(c)) picked.add(c);
+    }
+    final code = picked.first;
     _lastCode = code;
     final send = Zone.current[#rpmSendCode] as Future<void> Function(String)?;
     await send?.call(code);
-    p.code = code;
-    if (!typed) return;
-    for (var attempt = 1; attempt <= requestCodeAttempts; attempt++) {
-      final typed = await ui.enterCode(p, attempt: attempt);
-      if (typed == null) throw VaultDenied('cancelled');
-      if (_eq(utf8.encode(typed.trim()), utf8.encode(code))) return;
+    final choices = _shuffled(picked);
+    final tapped = await ui.pickCode(p, choices);
+    if (tapped == null) throw VaultDenied('cancelled');
+    if (_eq(utf8.encode(tapped.trim()), utf8.encode(code))) {
+      p.code = code;
+      return;
     }
     _audit('code', 'wrong', host: host, label: p.label);
-    throw VaultDenied('wrong code');
+    throw VaultDenied('wrong number');
+  }
+
+  /// Uniform 00..99 (bytes >= 200 are redrawn: 256 is not a multiple of 100).
+  static String _randomNumber() {
+    while (true) {
+      final b = _random(1)[0];
+      if (b < 200) return (b % 100).toString().padLeft(requestCodeDigits, '0');
+    }
+  }
+
+  /// Fisher-Yates with the secure generator.
+  static List<String> _shuffled(List<String> xs) {
+    final out = [...xs];
+    for (var i = out.length - 1; i > 0; i--) {
+      int j;
+      do {
+        j = _random(1)[0];
+      } while (j >= 256 - 256 % (i + 1));
+      j %= i + 1;
+      final t = out[i];
+      out[i] = out[j];
+      out[j] = t;
+    }
+    return out;
   }
 
   /// Serializes everything that may show UI, so a second host cannot stack a
@@ -959,16 +977,10 @@ class Keeper {
       hostName: host.name,
       hostNote: _note(j),
     );
-    return _guarded(
-      host,
-      rec,
-      () async {
-        final dek = await _unwrapDek(rec, h, prompt);
-        return okResponse(id, {}, dek); // serve() wipes the body once sent
-      },
-      code: prompt,
-      typed: false,
-    );
+    return _guarded(host, rec, () async {
+      final dek = await _unwrapDek(rec, h, prompt);
+      return okResponse(id, {}, dek); // serve() wipes the body once sent
+    }, code: prompt);
   }
 
   /// Phone-side display: the phone decrypts the blob and shows it; nothing
@@ -988,24 +1000,18 @@ class Keeper {
       hostName: host.name,
       hostNote: _note(j),
     );
-    return _guarded(
-      host,
-      rec,
-      () async {
-        final pt = await _decrypt(rec, h, blob, prompt);
-        try {
-          await ui.showSecret(prompt, pt);
-        } finally {
-          wipe(pt);
-        }
-        return okResponse(id, {
-          'shown_on_phone': true,
-          'release': releaseToWire(rec.policy.release),
-        });
-      },
-      code: prompt,
-      typed: false,
-    );
+    return _guarded(host, rec, () async {
+      final pt = await _decrypt(rec, h, blob, prompt);
+      try {
+        await ui.showSecret(prompt, pt);
+      } finally {
+        wipe(pt);
+      }
+      return okResponse(id, {
+        'shown_on_phone': true,
+        'release': releaseToWire(rec.policy.release),
+      });
+    }, code: prompt);
   }
 
   /// Older entry, made before the recovery phrase existed: after approval,
@@ -1172,26 +1178,20 @@ class Keeper {
       hostName: host.name,
       hostNote: _note(j),
     );
-    return _guarded(
-      host,
-      rec,
-      () async {
-        final pt = await _decrypt(rec, h, blob, prompt);
-        try {
-          final code = await totpAt(TotpParams.parseBytes(pt), now());
-          return okResponse(id, {
-            'code': code.code,
-            'valid_for': code.validForSeconds,
-          });
-        } on FormatException {
-          throw RpmError(ErrorCode.internal, 'stored TOTP secret unreadable');
-        } finally {
-          wipe(pt);
-        }
-      },
-      code: prompt,
-      typed: false,
-    );
+    return _guarded(host, rec, () async {
+      final pt = await _decrypt(rec, h, blob, prompt);
+      try {
+        final code = await totpAt(TotpParams.parseBytes(pt), now());
+        return okResponse(id, {
+          'code': code.code,
+          'valid_for': code.validForSeconds,
+        });
+      } on FormatException {
+        throw RpmError(ErrorCode.internal, 'stored TOTP secret unreadable');
+      } finally {
+        wipe(pt);
+      }
+    }, code: prompt);
   }
 
   Future<RpmMessage> _delete(

@@ -14,7 +14,7 @@ class _AutoUi implements KeeperUi {
   /// The "user" reads the code off the computer (last one the phone made).
   KeeperController? c;
   @override
-  Future<String?> enterCode(Prompt p, {required int attempt}) async =>
+  Future<String?> pickCode(Prompt p, List<String> choices) async =>
       c?.keeper.debugLastCode;
   @override
   Future<bool> confirm(Prompt p) async => true;

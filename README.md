@@ -18,7 +18,7 @@ turn the screen on.
 Ubuntu / Debian (desktop app + `realpm`, with start-menu entry and icon):
 
 ```bash
-sudo apt install ./realpm_0.1.1_amd64.deb
+sudo apt install ./realpm_0.1.2_amd64.deb
 ```
 
 Any Linux, no root (installs to `~/.local`):
@@ -29,4 +29,4 @@ tar xzf rpm-linux-x64.tar.gz && ./rpm/install.sh
 
 Then open "RPM" from the app menu, or run `realpm pair`. Uninstall: `sudo apt remove realpm`, or
 `./rpm/install.sh --remove`. Phone and computer must run the same version: the protocol changed in Dec 2026
-(typed code, session ratchet), so update both together. Existing pairings keep working.
+(number pick, session ratchet), so update both together. Existing pairings keep working.

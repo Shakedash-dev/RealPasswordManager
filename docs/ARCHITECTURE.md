@@ -15,7 +15,7 @@ crypto labels, file formats, store folder and app ids too, so installs and data 
 
 | Attacker | Gets | Verdict |
 |---|---|---|
-| Smash-and-grab stealer on host (copies the files and leaves) | Ciphertext blobs + metadata index. The computer key is in the login keyring, not in the folder, where a keyring exists | Blocked if the key was in the keyring. If it was in the file (no keyring), the copy can open at most one session before the session ratchet blocks both copies (section 5); it still needs a biometric and the typed code for every secret |
+| Smash-and-grab stealer on host (copies the files and leaves) | Ciphertext blobs + metadata index. The computer key is in the login keyring, not in the folder, where a keyring exists | Blocked if the key was in the keyring. If it was in the file (no keyring), the copy can open at most one session before the session ratchet blocks both copies (section 5); it still needs a fingerprint and the number pick for every secret |
 | Same-user malware that also reads the unlocked keyring | The computer key | Not blocked by the keyring. The ratchet detects a copy used from another machine and blocks the computer; malware staying on the real computer is the RAT row |
 | Resident malware on host (RAT), long window | Every secret revealed during the window, plus the ability to request reveals | Reduced, not blocked |
 | Stolen phone, locked | Nothing (Keystore keys need biometric per use) | Blocked |
@@ -108,17 +108,18 @@ data, after restarts) with no addresses and no re-pairing.
   TOTP and small files (limit in PROTOCOL.md). Big files need a self-hosted relay or a later attachment path.
 - The direct-TCP transport stays in the code as a test and development transport only.
 
-### Typed code (replaces number matching, owner's decision, Dec 2026)
+### Number pick (owner's decision, Dec 2026)
 
 The old 2-digit match code was derived from the handshake, so a host-side attacker could compute it and show the
-same number. Now, for every secret operation (wrap, unwrap, reveal on phone, totp, delete) the **phone** draws a
-random 4-digit code (bias-free), sends it to the computer inside the encrypted session, and the computer shows it.
-For add and delete the user types it on the phone before the biometric prompt (3 wrong tries or a cancel = denied,
-audited as `code:wrong`). For viewing (unwrap, show on phone, TOTP) the phone puts the code on the fingerprint prompt
-and the user compares it with the computer (owner's decision, Dec 2026: no typing to view). Comparing is weaker
-than typing: it is easy to approve without looking. This proves the person at the phone is looking at this computer's screen
-right now; a RAT on the computer still sees the code, so it does not stop a RAT (section 1). Pairing, restore and
-add_recovery do not ask for it (pairing has its own 80-bit code; the other two are explicit maintenance flows).
+same number. Now, for every add, view (unwrap, show on phone, TOTP) and delete, the **phone** draws a random 2-digit
+number (bias-free), sends it to the computer inside the encrypted session, and the computer shows it. The phone
+offers it among two other distinct random numbers, in random order (as Google sign-in does). The user taps the one
+the computer shows, then approves with the fingerprint; nothing is typed. One try: a wrong tap or cancel = denied,
+audited as `code:wrong`. A request injected by other software on the computer has its own number, which is not
+the one on the user's screen. Accepted weakness: a user who taps without looking passes 1 time in 3 (the owner
+chose this over typing a 4-digit code). A RAT on the computer sees the number too, so it does not stop a RAT
+(section 1). Pairing, restore and add_recovery do not ask for it (pairing has its own 80-bit code; the other two are
+explicit maintenance flows).
 
 ### Session ratchet (copied computer files)
 

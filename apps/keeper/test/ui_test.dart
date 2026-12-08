@@ -98,33 +98,38 @@ void main() {
     },
   );
 
-  testWidgets('enterCode: typed digits come back; cancel = null', (t) async {
+  testWidgets('pickCode: three buttons; the tap comes back; cancel = null', (
+    t,
+  ) async {
     final nav = GlobalKey<NavigatorState>();
     final plat = FakePlatform('/tmp');
     final ui = AppKeeperUi(nav, plat);
     await t.pumpWidget(_app(nav));
 
-    var f = ui.enterCode(_p, attempt: 1);
-    await t.pumpAndSettle();
-    expect(find.textContaining('Type the code shown on'), findsOneWidget);
-    await t.enterText(find.byKey(const Key('code-input')), '12a3');
-    await t.pump();
-    final submit = find.byKey(const Key('code-submit'));
-    expect(
-      t.widget<FilledButton>(submit).onPressed,
-      isNull,
-      reason: '3 digits',
+    final p = Prompt(
+      action: PromptAction.delete,
+      label: 'GitHub',
+      hostName: 'laptop',
     );
-    await t.enterText(find.byKey(const Key('code-input')), '1234');
-    await t.pump();
-    await t.tap(submit);
+    var f = ui.pickCode(p, ['37', '05', '81']);
     await t.pumpAndSettle();
-    expect(await f, '1234');
+    expect(find.textContaining('Tap the number shown on'), findsOneWidget);
+    for (final c in ['37', '05', '81']) {
+      expect(find.byKey(Key('pick-$c')), findsOneWidget);
+    }
+    expect(find.byType(TextField), findsNothing, reason: 'nothing to type');
+    await t.tap(find.byKey(const Key('pick-05')));
+    await t.pumpAndSettle();
+    expect(await f, '05');
     expect(plat.authPrompts, isEmpty, reason: 'fingerprint comes after');
 
-    f = ui.enterCode(_p, attempt: 2);
+    // The same request's confirm goes straight to the fingerprint.
+    expect(await ui.confirm(p), isTrue);
+    expect(find.byKey(const Key('approve')), findsNothing);
+    expect(plat.authPrompts, hasLength(1));
+
+    f = ui.pickCode(_p, ['11', '22', '33']);
     await t.pumpAndSettle();
-    expect(find.textContaining('Wrong code. 2 tries left.'), findsOneWidget);
     await t.tap(find.byKey(const Key('deny')));
     await t.pumpAndSettle();
     expect(await f, isNull);

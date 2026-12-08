@@ -20,9 +20,9 @@ import 'package:rpm_host/rpm_host.dart';
 late final Keeper _keeper;
 
 class _Ui implements KeeperUi {
-  /// The simulated user reads the code off the computer and types it.
+  /// The simulated user reads the number off the computer and taps it.
   @override
-  Future<String?> enterCode(Prompt p, {required int attempt}) async =>
+  Future<String?> pickCode(Prompt p, List<String> choices) async =>
       _keeper.debugLastCode;
   @override
   Future<bool> confirm(Prompt p) async => true;

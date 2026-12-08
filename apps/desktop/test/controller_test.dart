@@ -56,7 +56,7 @@ void main() {
       if (code != null && !codes.contains(code)) codes.add(code);
     });
     final gh = await add('GitHub', 'gh-pw');
-    expect(rig.ui.typed.last, codes.last);
+    expect(rig.ui.picked.last, codes.last);
     expect(c.entries.map((e) => e.label), ['GitHub']);
     expect(c.covered(gh), isTrue);
     expect(c.uncovered, 0);
@@ -64,8 +64,7 @@ void main() {
 
     final r = await c.reveal(gh);
     expect(utf8.decode(r!.plaintext!), 'gh-pw');
-    expect(rig.prompts.last.code, codes.last, reason: 'shown, not typed');
-    expect(rig.ui.typed, hasLength(1));
+    expect(rig.ui.picked.last, codes.last);
 
     // Phone only: never decrypted here.
     final bank = await add('Bank', 'bank-pw', phoneOnly: true);

@@ -29,10 +29,19 @@ class AppKeeperUi implements KeeperUi {
     );
   }
 
+  /// The prompt whose number was just picked: its confirm skips the
+  /// approval screen (the pick screen showed the same request).
+  Prompt? _picked;
+
   /// Approval screen, then a user-presence check (biometric / device
-  /// credential) so a bystander tapping "Approve" is not enough.
+  /// credential) so a bystander tapping "Approve" is not enough. Right after
+  /// the number was picked for the same request: the fingerprint only.
   @override
   Future<bool> confirm(Prompt p) async {
+    if (identical(p, _picked)) {
+      _picked = null;
+      return platform.authenticate(p);
+    }
     final ok = await _push<bool>(
       p,
       () => ApprovalScreen(prompt: p, timeout: timeout),
@@ -41,12 +50,16 @@ class AppKeeperUi implements KeeperUi {
     return platform.authenticate(p);
   }
 
-  /// Code entry first; the fingerprint (Keystore op or [confirm]) follows.
+  /// Number pick first; the fingerprint (Keystore op or [confirm]) follows.
   @override
-  Future<String?> enterCode(Prompt p, {required int attempt}) => _push<String>(
-    p,
-    () => CodeEntryScreen(prompt: p, attempt: attempt, timeout: timeout),
-  );
+  Future<String?> pickCode(Prompt p, List<String> choices) async {
+    final r = await _push<String>(
+      p,
+      () => CodePickScreen(prompt: p, choices: choices, timeout: timeout),
+    );
+    _picked = r == null ? null : p;
+    return r;
+  }
 
   @override
   Future<void> showSecret(Prompt p, Uint8List plaintext) async {

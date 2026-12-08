@@ -71,9 +71,9 @@ Session additions (Dec 2026):
   max 32 KB) with `ts` (ms since epoch). Outside +-5 minutes of the phone's clock, or a msg1 ephemeral already
   seen, -> `early_refused`; the host resends it in the session. A stale token in early data is also
   `early_refused` (not `cloned`), because a replay could carry one.
-- Typed code: for wrap, unwrap, reveal, totp and delete the phone first sends an interim message `{id, code}`
-  (4 digits, no `ok`) and the host shows the code. wrap and delete: the user types it on the phone.
-  unwrap, reveal and totp: the phone shows it on the fingerprint prompt to compare. The final response follows.
+- Number pick: for wrap, unwrap, reveal, totp and delete the phone first sends an interim message `{id, code}`
+  (2 digits, no `ok`) and the host shows the number. The phone offers it among 3 distinct random numbers in random
+  order; the user taps one (one try), then the fingerprint. The final response follows.
 
 | op | JSON | body in | body out |
 |---|---|---|---|

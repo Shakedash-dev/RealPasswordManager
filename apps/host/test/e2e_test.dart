@@ -29,11 +29,11 @@ class _Ui implements KeeperUi {
 
   /// The simulated user reads the code off the computer's screen.
   String? Function()? codeSource;
-  final typed = <String>[];
+  final picked = <String>[];
   @override
-  Future<String?> enterCode(Prompt p, {required int attempt}) async {
+  Future<String?> pickCode(Prompt p, List<String> choices) async {
     final c = codeSource?.call();
-    if (c != null) typed.add(c);
+    if (c != null) picked.add(c);
     return c;
   }
 }
@@ -258,11 +258,12 @@ void main() {
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(out(r), 'correct horse battery staple');
     final p = vault.prompts.last;
-    // The terminal shows the code the phone made; the phone's prompt shows
-    // the same one. Nothing typed to view (only the add was typed).
-    expect(p.code, matches(RegExp(r'^\d{4}$')));
-    expect(r.stderr, contains('the phone shows ${p.code}'));
-    expect(ui.typed, hasLength(1));
+    // The terminal shows the number the phone made; the user tapped it
+    // among three on the phone (once for the add, once for this).
+    expect(p.code, matches(RegExp(r'^\d{2}$')));
+    expect(r.stderr, contains('tap ${p.code} on the phone'));
+    expect(ui.picked, hasLength(2));
+    expect(ui.picked.last, p.code);
     expect(p.label, 'GitHub');
     expect(p.hostName, 'test-laptop');
     expect(p.hostNote, 'git push');
@@ -438,7 +439,7 @@ void main() {
       expect(k['relay'], relayServer.url);
       expect(k['h2k'], matches(RegExp(r'^rpm-[a-z2-7]{26}$')));
       expect(keeper.state.hosts.values.single.relayIn, k['h2k']);
-      expect(ui.typed, isEmpty, reason: "pairing asks for no code");
+      expect(ui.picked, isEmpty, reason: "pairing asks for no code");
     },
   );
 

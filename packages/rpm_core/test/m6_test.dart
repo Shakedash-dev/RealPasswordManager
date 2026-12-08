@@ -264,8 +264,8 @@ void main() {
     });
   });
 
-  group('typed code', () {
-    test('add types the code; viewing only shows it on the phone', () async {
+  group('number pick', () {
+    test('add, view and delete: pick the computer\'s number from 3', () async {
       final r = await _rig();
       final (_, c) = await r.pairNewHost();
       expect(r.ui.codePrompts, isEmpty, reason: 'pairing: the QR proves it');
@@ -275,89 +275,70 @@ void main() {
         body: b('pw'),
         onMatchCode: hostCodes.add,
       );
-      expect(hostCodes.single, matches(RegExp(r'^\d{4}$')));
-      expect(r.ui.codePrompts.single.$1.action, PromptAction.create);
       final seen = <String>{};
-      for (var i = 0; i < 10; i++) {
+      final positions = <int>{};
+      for (var i = 0; i < 30; i++) {
         await c.revealEntry(
           {'entry_id': m.json['entry_id']},
           body: m.body,
           onMatchCode: hostCodes.add,
         );
-        // Owner's decision: no typing to view; the fingerprint prompt
-        // carries the code to compare.
-        expect(r.vault.prompts.last.subtitle, contains(hostCodes.last));
         seen.add(hostCodes.last);
+        positions.add(r.ui.codePrompts.last.$2.indexOf(hostCodes.last));
       }
-      expect(r.ui.codePrompts, hasLength(1), reason: 'still only the add');
-      expect(seen.length, greaterThan(5));
+      await c.request(Op.delete, {
+        'entry_id': m.json['entry_id'],
+      }, onMatchCode: hostCodes.add);
+      expect(r.ui.codePrompts.map((p) => p.$1.action).toSet(), {
+        PromptAction.create,
+        PromptAction.reveal,
+        PromptAction.delete,
+      });
+      for (final (i, (_, choices)) in r.ui.codePrompts.indexed) {
+        expect(choices, hasLength(3));
+        expect(choices.toSet(), hasLength(3), reason: 'distinct');
+        for (final x in choices) {
+          expect(x, matches(RegExp(r'^\d{2}$')));
+        }
+        expect(choices, contains(hostCodes[i]));
+      }
+      expect(seen.length, greaterThan(10), reason: 'random per request');
+      expect(positions, {0, 1, 2}, reason: 'the right one moves around');
+      // The phone never shows which one is right.
+      expect(r.vault.prompts.first.subtitle, isNot(contains(hostCodes[1])));
     });
 
-    test(
-      'an injected view request shows a different code on the phone',
-      () async {
-        final r = await _rig();
-        final (hk, c1) = await r.pairNewHost();
-        final m = await c1.createEntry({
-          'type': 'password',
-          'label': 'A',
-        }, body: b('pw'));
-        String? onScreen;
-        await c1.revealEntry(
-          {'entry_id': m.json['entry_id']},
-          body: m.body,
-          onMatchCode: (x) => onScreen = x,
-        );
-        final evil = await r.session(hk);
-        r.approve = false; // the user sees the mismatch and cancels
-        await expectLater(
-          evil.revealEntry({'entry_id': m.json['entry_id']}, body: m.body),
-          throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
-        );
-        expect(r.vault.prompts.last.code, isNot(onScreen));
-      },
-    );
-
-    test('an injected delete cannot reuse the code on screen', () async {
-      final r = await _rig();
+    test('an injected request has another number; wrong pick denies', () async {
+      final log = <AuditEvent>[];
+      final r = await _rig(log: log);
       final (hk, c1) = await r.pairNewHost();
       final m = await c1.createEntry({
         'type': 'password',
         'label': 'A',
       }, body: b('pw'));
-      final onScreen = r.keeper.debugLastCode;
       final evil = await r.session(hk);
-      r.ui.codeAnswer = (_, _) => onScreen;
+      final before = r.vault.prompts.length;
+      // The user picks a number that is not this request's.
+      r.ui.codeAnswer = (_, ch) =>
+          ch.firstWhere((x) => x != r.keeper.debugLastCode);
       await expectLater(
-        evil.request(Op.delete, {'entry_id': m.json['entry_id']}),
+        evil.revealEntry({'entry_id': m.json['entry_id']}, body: m.body),
         throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
       );
-      expect(r.keeper.state.entries, hasLength(1));
-      expect(r.ui.codePrompts.map((p) => p.$2).toList().sublist(1), [1, 2, 3]);
-    });
-
-    test('wrong then right works; cancel denies; misses are logged', () async {
-      final log = <AuditEvent>[];
-      final r = await _rig(log: log);
-      final (_, c) = await r.pairNewHost();
-      Future<RpmMessage> add() =>
-          c.createEntry({'type': 'note', 'label': 'n'}, body: b('x'));
-      r.ui.codeAnswer = (_, a) => a == 1 ? '0000x' : r.keeper.debugLastCode;
-      await add();
-      r.ui.codeAnswer = (_, _) => null;
-      await expectLater(
-        add(),
-        throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
-      );
-      r.ui.codeAnswer = (_, _) => 'nope';
-      await expectLater(
-        add(),
-        throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
-      );
+      expect(r.vault.prompts.length, before, reason: 'no fingerprint, no key');
+      expect(r.ui.codePrompts.last.$2, hasLength(3), reason: 'one try only');
       expect(
         log.map((e) => '${e.action}:${e.outcome}'),
         contains('code:wrong'),
       );
+      r.ui.codeAnswer = (_, _) => null;
+      await expectLater(
+        c1.revealEntry({'entry_id': m.json['entry_id']}, body: m.body),
+        throwsA(isA<RpmError>().having((e) => e.code, 'c', ErrorCode.denied)),
+        reason: 'cancel',
+      );
+      r.ui.codeAnswer = null;
+      await c1.revealEntry({'entry_id': m.json['entry_id']}, body: m.body);
     });
 
     test('a host-sent code field changes nothing', () async {
