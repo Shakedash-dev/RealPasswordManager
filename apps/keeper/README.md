@@ -23,7 +23,7 @@ minSdk 30 (Android 11). Install: `adb install -r build/app/outputs/flutter-apk/a
 - `lib/keeper_controller.dart`: owns the rps_core `Keeper`, the relay subscription (`RelayKeeperListener`), the
   relay URL (`relay.txt`), state persistence.
 - `lib/platform/android.dart`: `AndroidKeystoreVault` (per-entry keys) and the OS bridge, both over method channels.
-- `lib/ui/phrase_screen.dart`: first-run recovery phrase (create: show once + check 3 words; or restore on a
+- `lib/ui/phrase_screen.dart`: first-run recovery phrase (create: show once, copy allowed, check 3 words; or restore on a
   replacement phone). Nothing else in the app is reachable until it is done.
 - `lib/ui/`: approval, phone-only secret display (FLAG_SECURE, auto-hide), pairing (QR scan via mobile_scanner, or typed code), policies.
 - `android/.../RpsApplication.kt`: owns the Flutter engine, so the relay subscription survives without an activity.
@@ -53,6 +53,6 @@ minSdk 30 (Android 11). Install: `adb install -r build/app/outputs/flutter-apk/a
 - Full-screen intent behaviour (Android 14+ may require the user to allow it), notification permission flow.
 - The relay stream staying open under Doze and OEM battery savers (Samsung especially). If requests stop
   arriving when the phone is idle, set the app's battery usage to "Unrestricted".
-- FLAG_SECURE actually blocking screenshots/recents on the phrase screens.
+- FLAG_SECURE actually blocking screenshots/recents on the phone-only secret screen (the phrase screens allow them).
 - Camera scanning (mobile_scanner / ML Kit) and the CAMERA permission prompt.
 - ntfy.sh quota from a real phone and home IP. If the status line says the relay refused a reply, that is it.

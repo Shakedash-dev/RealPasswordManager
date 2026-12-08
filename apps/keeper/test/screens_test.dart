@@ -372,7 +372,11 @@ void main() {
     final words = [...shown.words];
     expect(words, hasLength(24));
     expect(find.text(words.last), findsOneWidget);
-    expect((c.platform as FakePlatform).secure, isTrue);
+    expect(
+      (c.platform as FakePlatform).secure,
+      isNull,
+      reason: 'screenshots allowed',
+    );
     await t.tap(find.byKey(const Key('phrase-written')));
     await settle(t, 2);
     final asked = [
@@ -389,7 +393,6 @@ void main() {
     await t.pumpAndSettle();
     expect(shown.words.every((w) => w.isEmpty), isTrue, reason: 'blanked');
     expect(c.needsSetup, isFalse);
-    expect((c.platform as FakePlatform).secure, isFalse);
     expect(find.byType(SetupScreen), findsNothing);
     expect(find.byKey(const Key('pair')), findsOneWidget);
     // The phrase it keeps the public key of is the one that was shown.

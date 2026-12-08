@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rps_core/rps_core.dart';
 import 'package:rps_keeper/ui/approval_screen.dart';
@@ -168,6 +168,9 @@ void main() {
   testWidgets('phrase screen shows 24 words, then checks 3 of them', (t) async {
     var result = false;
     final words = [for (var i = 1; i <= 24; i++) 'w$i'];
+    t.view.physicalSize = const Size(1200, 3000); // phone-shaped
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
     await t.pumpWidget(
       MaterialApp(
         home: Builder(
@@ -195,6 +198,25 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('w24'), findsOneWidget);
     expect(find.text('24'), findsOneWidget);
+    String? copied;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await t.tap(find.byKey(const Key('phrase-copy')));
+    await t.pump();
+    expect(copied, words.join(' '));
     await t.tap(find.byKey(const Key('phrase-written')));
     await t.pumpAndSettle();
     expect(

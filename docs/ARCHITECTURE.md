@@ -20,7 +20,7 @@ secrets (owner's decision, Dec 2026; before that the phone encrypted and decrypt
 | Malicious host asks phone to reveal entry X while UI shows Y | Phone shows label from its OWN registry, not host text | Blocked |
 
 | Recovery phrase alone, or a host backup alone | Nothing. A secret needs (phone OR phrase) AND (host OR host backup) | Blocked |
-| Recovery phrase + host or host backup | Everything recoverable | Phrase must stay offline (paper) |
+| Recovery phrase + host or host backup | Everything recoverable | How the phrase is stored is the owner's call; offline paper is safest |
 
 Explicit non-goals (v1): cloud backup, defending against a RAT you actively feed, host-side metadata privacy
 (labels/URLs in the index are plaintext), iOS.
@@ -138,9 +138,9 @@ nothing on the host expects the phrase.
 
 - **Recovery phrase**: 24 words from the BIP39 English list (256-bit entropy + 8-bit checksum). The keypair is
   `HPKE X25519 derive("RPS recovery phrase v1" || entropy)`. Created on the phone at first run, shown once
-  (screenshots blocked), 3 words checked back, then wiped: the phone keeps only the public key. The app shows
+  (screenshots and a Copy button allowed: the owner decides how to store it, Dec 2026), 3 words checked back, then wiped: the phone keeps only the public key. The app shows
   nothing else until this is done, and `wrap` is refused until it is. The phrase cannot be changed or turned off
-  (a swap would split secrets across two phrases). It is never typed into a host.
+  (a swap would split secrets across two phrases). RPS never asks for it on a host.
 - **Every new blob** carries `recovery_wrap = HPKE(recovery_pub, DEK)`, info `RPS1 recovery`, aad = the K_e wrap AAD.
   The host builds it from the public key in the `wrap` answer, so no extra prompt. Entries made before the phrase get
   it via `rps add-recovery` (one prompt each); the wrap is then kept in `index.json`.
@@ -185,6 +185,6 @@ Sketch, so v1 formats leave room:
 
 ## 11. What cannot be verified in this sandbox
 
-Real Android Keystore + biometric behaviour, StrongBox, foreground service survival under Doze, FLAG_SECURE on the phrase
+Real Android Keystore + biometric behaviour, StrongBox, foreground service survival under Doze, FLAG_SECURE on the secret
 screens. Those need a physical phone.
 Code is written against documented APIs and kept thin so the untested surface is small.

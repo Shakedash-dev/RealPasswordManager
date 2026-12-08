@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rps_core/rps_core.dart';
 
@@ -38,7 +39,7 @@ class SetupScreen extends StatelessWidget {
             const SizedBox(height: 12),
             const Text(
               'Anyone with the phrase AND your computer (or its backup) can '
-              'read everything. Never type the phrase into a computer.',
+              'read everything. RPS never asks for it on a computer.',
             ),
             const SizedBox(height: 32),
             FilledButton(
@@ -71,7 +72,8 @@ Future<void> createPhraseFlow(
 ) async {
   final p = controller.newPhrase();
   final words = await p.words();
-  await controller.platform.setSecureWindow(true);
+  // Screenshots and copying are allowed on purpose (owner's decision): the
+  // user decides how to store the phrase.
   try {
     if (!context.mounted) return;
     final ok = await Navigator.of(context).push<bool>(
@@ -84,7 +86,6 @@ Future<void> createPhraseFlow(
   } finally {
     p.wipe();
     words.fillRange(0, words.length, '');
-    await controller.platform.setSecureWindow(false);
   }
 }
 
@@ -132,14 +133,14 @@ class _PhraseShowScreenState extends State<PhraseShowScreen> {
     final allRight = _pos.every(_right);
     return Scaffold(
       appBar: AppBar(
-        title: Text(_checking ? 'Check your copy' : 'Write these down'),
+        title: Text(_checking ? 'Check your copy' : 'Save these words'),
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: _checking
             ? [
                 const Text(
-                  'Type these words from your paper copy, not from memory.',
+                  'Type these words from your saved copy, not from memory.',
                 ),
                 const SizedBox(height: 16),
                 for (final i in _pos)
@@ -171,17 +172,40 @@ class _PhraseShowScreenState extends State<PhraseShowScreen> {
               ]
             : [
                 const Text(
-                  'Shown once. Screenshots are blocked. Write all 24 words, '
-                  'in order, on paper. Do not store them on a computer or in '
-                  'a photo.',
+                  'Shown once. Save all 24 words, in order. Paper kept offline '
+                  'is safest: a screenshot or copy is readable by anything '
+                  'that can see your photos or clipboard.',
                 ),
                 const SizedBox(height: 20),
                 _WordGrid(words: widget.words),
-                const SizedBox(height: 24),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('phrase-copy'),
+                    icon: const Icon(Icons.copy_rounded),
+                    label: const Text('Copy words'),
+                    onPressed: () async {
+                      await Clipboard.setData(
+                        ClipboardData(text: widget.words.join(' ')),
+                      );
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Copied. It stays on the clipboard until you '
+                            'copy something else.',
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 16),
                 FilledButton(
                   key: const Key('phrase-written'),
                   onPressed: () => setState(() => _checking = true),
-                  child: const Text('I wrote them down'),
+                  child: const Text('I saved them'),
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -258,16 +282,9 @@ class _PhraseRestoreScreenState extends State<PhraseRestoreScreen> {
   var _busy = false;
 
   @override
-  void initState() {
-    super.initState();
-    widget.controller.platform.setSecureWindow(true);
-  }
-
-  @override
   void dispose() {
     _c.clear();
     _c.dispose();
-    widget.controller.platform.setSecureWindow(false);
     super.dispose();
   }
 
