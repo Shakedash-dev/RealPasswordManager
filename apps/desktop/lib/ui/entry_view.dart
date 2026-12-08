@@ -103,8 +103,17 @@ class _EntryViewState extends State<EntryView> {
     }
   }
 
-  Future<void> _copy() => _withPlaintext((pt) async {
-    await widget.clipboard.copy(utf8.decode(pt, allowMalformed: true));
+  Future<void> _copy() async {
+    // Already on screen: the phone approved it once, no second prompt.
+    final shown = _shown;
+    if (shown != null) return _copyText(shown);
+    await _withPlaintext(
+      (pt) => _copyText(utf8.decode(pt, allowMalformed: true)),
+    );
+  }
+
+  Future<void> _copyText(String text) async {
+    await widget.clipboard.copy(text);
     if (mounted) {
       toast(
         context,
@@ -112,7 +121,7 @@ class _EntryViewState extends State<EntryView> {
         '${widget.clipboard.clearAfter.inSeconds} s.',
       );
     }
-  });
+  }
 
   Future<void> _reveal() => _withPlaintext((pt) async {
     setState(() => _shown = utf8.decode(pt, allowMalformed: true));

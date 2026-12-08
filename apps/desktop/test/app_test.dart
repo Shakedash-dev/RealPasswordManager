@@ -7,6 +7,7 @@ library;
 import 'dart:io';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rpm_core/rpm_core.dart';
@@ -110,6 +111,27 @@ void main() {
     expect(rig.prompts.last.matchCode, shown);
     expect(find.byKey(const Key('waiting')), findsNothing);
     expect(find.text('gh-Tr0ub4dor&3'), findsOneWidget);
+
+    // Copy while it is on screen: no second phone prompt.
+    String? board;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          board = (call.arguments as Map)['text'] as String?;
+        } else if (call.method == 'Clipboard.getData') {
+          return {'text': board};
+        }
+        return null;
+      },
+    );
+    final before = rig.prompts.length;
+    await t.tap(find.byKey(const Key('copy')));
+    await settle(t, 5);
+    expect(board, 'gh-Tr0ub4dor&3');
+    expect(rig.prompts.length, before);
+    expect(find.byKey(const Key('waiting')), findsNothing);
+
     await t.tap(find.byKey(const Key('hide')));
     await t.pump();
     expect(find.text('gh-Tr0ub4dor&3'), findsNothing);
