@@ -1,0 +1,30 @@
+name: rpm_desktop
+description: "RPM desktop: your secrets, encrypted on this computer, unlocked one at a time by your phone."
+publish_to: 'none'
+version: 0.1.2+3
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.12.0
+  file_selector: ^1.0.3
+  qr: ^4.0.1
+  rpm_core:
+    path: ../../packages/rpm_core
+  rpm_host:
+    path: ../host
+  rpm_ui:
+    path: ../../packages/rpm_ui
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon.png

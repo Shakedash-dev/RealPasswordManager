@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>RPS logo options</title>
+<style>
+@font-face{font-family:RHD;src:url(../../apps/keeper/assets/fonts/RedHatDisplay.ttf)}
+@font-face{font-family:RHT;src:url(../../apps/keeper/assets/fonts/RedHatText.ttf)}
+@font-face{font-family:RHM;src:url(../../apps/keeper/assets/fonts/RedHatMono.ttf)}
+:root{--c:#2D4BF0;--d:#1B2FB0;--t:#E7EBFF;--i:#0E1116}
+body{margin:0;padding:32px;background:#F3F4F7;font-family:RHT,sans-serif;color:var(--i);width:1376px}
+h1{font-family:RHD;font-weight:800;font-size:34px;margin:0 0 4px}
+p.s{margin:0 0 24px;color:#6B7280}
+.g{display:grid;grid-template-columns:repeat(5,1fr);gap:16px}
+.card{background:#fff;border-radius:20px;padding:18px 16px 16px;display:flex;flex-direction:column;align-items:center}
+.n{align-self:flex-start;font-family:RHM;font-weight:700;font-size:15px;color:var(--c)}
+.big{width:150px;height:150px;margin:6px 0 10px}
+.row{display:flex;gap:12px;align-items:center;margin:4px 0 10px}
+.icon{width:56px;height:56px;border-radius:14px;overflow:hidden}
+.icon.dark{background:var(--i)}
+.small{width:24px;height:24px}
+.name{font-family:RHD;font-weight:700;font-size:17px;margin-top:2px}
+.d{font-size:13px;color:#6B7280;text-align:center;line-height:1.35;min-height:54px}
+</style></head><body>
+<h1>RPS logo options</h1>
+<p class="s">Each: the mark large, as an app icon (light and dark), and at 24 px. Colours are the app's current cobalt and ink.</p>
+<div class="g" id="g"></div>
+<script>
+const C='#2D4BF0',D='#1B2FB0',T='#E7EBFF',I='#0E1116',W='#FFFFFF';
+// Each mark is drawn in a 100x100 box. fg/bg let it go on light or dark tiles.
+const L=[
+{n:'Split Key',d:'A key cut in two: one half on the computer, one on the phone. Neither opens alone.',
+ m:(f,b)=>`<circle cx="30" cy="50" r="17" fill="none" stroke="${f}" stroke-width="9"/>
+ <path d="M47 50H60" stroke="${f}" stroke-width="9"/>
+ <path d="M66 50H88M78 50v13M88 50v9" stroke="${C}" stroke-width="9" stroke-linecap="square"/>`},
+{n:'Two of Four',d:'A 2x2 grid with two squares lit: the recovery rule (phone or phrase, computer or backup).',
+ m:(f,b)=>`<rect x="14" y="14" width="32" height="32" rx="7" fill="${C}"/>
+ <rect x="54" y="14" width="32" height="32" rx="7" fill="none" stroke="${f}" stroke-width="5" opacity=".35"/>
+ <rect x="14" y="54" width="32" height="32" rx="7" fill="none" stroke="${f}" stroke-width="5" opacity=".35"/>
+ <rect x="54" y="54" width="32" height="32" rx="7" fill="${f}"/>`},
+{n:'Keyhole R',d:'A monogram R whose bowl is a keyhole. Works as a letter and as a lock.',
+ m:(f,b)=>`<path d="M22 86V14h30a24 24 0 0 1 4 47.6L78 86H60L40 62H38v24z" fill="${f}"/>
+ <circle cx="49" cy="35" r="7" fill="${b}"/><path d="M45.5 38h7l2 13h-11z" fill="${b}"/>`},
+{n:'Password Tag',d:'A key tag with a punched hole and password dots, like the tag on every approval.',
+ m:(f,b)=>`<path d="M8 50 30 26h54a8 8 0 0 1 8 8v32a8 8 0 0 1-8 8H30z" fill="${C}"/>
+ <circle cx="29" cy="50" r="6.5" fill="${b}"/>
+ <g fill="${W}"><circle cx="48" cy="50" r="5"/><circle cx="61" cy="50" r="5"/><circle cx="74" cy="50" r="5"/></g>`},
+{n:'Linked',d:'Two interlocked links, ink and cobalt: two devices that only work together.',
+ m:(f,b)=>`<rect x="8" y="32" width="52" height="36" rx="18" fill="none" stroke="${f}" stroke-width="9"/>
+ <rect x="40" y="32" width="52" height="36" rx="18" fill="none" stroke="${C}" stroke-width="9"/>
+ <path d="M60 50v0a18 18 0 0 1-18 18" fill="none" stroke="${f}" stroke-width="9"/>`},
+{n:'rps. wordmark',d:'Heavy lowercase wordmark; the full stop is a cobalt keyhole. Text logo, no symbol.',
+ m:(f,b)=>`<text x="3" y="64" font-family="RHD" font-weight="900" font-size="44" letter-spacing="-1.5" textLength="70" lengthAdjust="spacingAndGlyphs" fill="${f}">rps</text>
+ <circle cx="85" cy="56" r="6" fill="${C}"/><path d="M82.2 58h5.6l1.6 6h-8.8z" fill="${C}"/>`},
+{n:'Fingerprint Shield',d:'A shield made of fingerprint ridges: every secret needs your touch.',
+ m:(f,b)=>`<path d="M50 10 84 22v26c0 22-15 36-34 42C31 84 16 70 16 48V22z" fill="${C}"/>
+ <g fill="none" stroke="${W}" stroke-width="4.5" stroke-linecap="round">
+ <path d="M35 60V46a15 15 0 0 1 30 0v6"/><path d="M43 66V46a7 7 0 0 1 14 0v14"/><path d="M50 46v26"/><path d="M65 60v4"/></g>`},
+{n:'Vault Dial',d:'A safe dial reduced to a ring and one tick, set at the cobalt mark.',
+ m:(f,b)=>`<circle cx="50" cy="50" r="36" fill="none" stroke="${f}" stroke-width="10"/>
+ <circle cx="50" cy="50" r="16" fill="${C}"/>
+ <path d="M50 8v14" stroke="${C}" stroke-width="8" stroke-linecap="round"/>
+ <g stroke="${f}" stroke-width="3" opacity=".4"><path d="M82 34l-6 3M86 54h-7M18 54h7M24 34l6 3"/></g>`},
+{n:'Phone Lock',d:'A phone outline whose screen is a padlock: the phone is the key.',
+ m:(f,b)=>`<rect x="26" y="8" width="48" height="84" rx="12" fill="none" stroke="${f}" stroke-width="7"/>
+ <path d="M40 46v-7a10 10 0 0 1 20 0v7" fill="none" stroke="${C}" stroke-width="6"/>
+ <rect x="35" y="46" width="30" height="24" rx="5" fill="${C}"/>
+ <rect x="44" y="80" width="12" height="4" rx="2" fill="${f}"/>`},
+{n:'Facet',d:'A cut gem in two tones: hard, valuable, unbreakable. Purely abstract.',
+ m:(f,b)=>`<path d="M50 10 86 32v36L50 90 14 68V32z" fill="${D}"/>
+ <path d="M50 10 86 32 50 50z" fill="${C}"/><path d="M14 32 50 10v40z" fill="#5B74FF"/>
+ <path d="M14 68 50 50v40z" fill="${C}"/><path d="M50 50 86 68V32z" fill="#14228A"/>`},
+];
+const g=document.getElementById('g');
+L.forEach((l,i)=>{
+ const svg=(f,b,extra='')=>`<svg viewBox="0 0 100 100" ${extra}>${l.m(f,b)}</svg>`;
+ g.insertAdjacentHTML('beforeend',`<div class="card"><div class="n">${String(i+1).padStart(2,'0')}</div>
+ ${svg(I,W,'class="big"')}
+ <div class="row"><div class="icon" style="background:${T}">${svg(I,T,'width="56" height="56" style="padding:8px;box-sizing:border-box"')}</div>
+ <div class="icon dark">${svg(W,I,'width="56" height="56" style="padding:8px;box-sizing:border-box"')}</div>
+ ${svg(I,'#fff','class="small"')}</div>
+ <div class="name">${l.n}</div><div class="d">${l.d}</div></div>`);
+});
+</script></body></html>

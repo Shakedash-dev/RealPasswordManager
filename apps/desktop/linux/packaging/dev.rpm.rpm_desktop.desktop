@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=RPM
+GenericName=Password Manager
+Comment=Passwords your phone unlocks
+Exec=rpm-desktop
+Icon=dev.rpm.rpm_desktop
+Terminal=false
+Categories=Utility;Security;
+Keywords=password;passwords;2fa;totp;secret;
+StartupWMClass=dev.rpm.rpm_desktop
+StartupNotify=true
