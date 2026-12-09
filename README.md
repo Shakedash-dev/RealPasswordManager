@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="docs/logos/splitkey.svg" alt="RPM Split Key logo" width="120">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logos/splitkey-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/logos/splitkey.svg">
+  <img src="docs/logos/splitkey-icon.svg" alt="RPM Split Key logo" width="120">
+</picture>
 
 # RPM: Real Password Manager
 
