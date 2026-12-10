@@ -217,7 +217,9 @@ class FakeNtfyServer {
   int? throttleEvery;
 
   FakeNtfyServer._(this._server, this.maxBody) {
-    _server.listen(_handle);
+    // A request cut off by close() (a publish still in flight at the end of
+    // a test) is not an error of the test.
+    _server.listen((r) => _handle(r).catchError((Object _) {}));
   }
 
   static Future<FakeNtfyServer> start({int maxBody = 4096}) async =>
