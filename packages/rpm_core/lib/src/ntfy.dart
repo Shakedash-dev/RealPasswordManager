@@ -207,7 +207,7 @@ class _NtfySub implements RelaySubscription {
 /// message limit, optional rate limit. Not for production.
 class FakeNtfyServer {
   final HttpServer _server;
-  final _subs = <(Set<String>, HttpResponse)>[];
+  final _subs = <(Set<String>, Socket)>[];
   final _cache = <Map<String, Object?>>[];
   int _id = 0;
   int published = 0;
@@ -216,18 +216,12 @@ class FakeNtfyServer {
   /// When set, every Nth publish gets a 429 with Retry-After: 1.
   int? throttleEvery;
 
-  final _TrackingServerSocket _sockets;
-
-  FakeNtfyServer._(this._server, this._sockets, this.maxBody) {
+  FakeNtfyServer._(this._server, this.maxBody) {
     _server.listen(_handle);
   }
 
-  static Future<FakeNtfyServer> start({int maxBody = 4096}) async {
-    final ss = _TrackingServerSocket(
-      await ServerSocket.bind(InternetAddress.loopbackIPv4, 0),
-    );
-    return FakeNtfyServer._(HttpServer.listenOn(ss), ss, maxBody);
-  }
+  static Future<FakeNtfyServer> start({int maxBody = 4096}) async =>
+      FakeNtfyServer._(await HttpServer.bind('127.0.0.1', 0), maxBody);
 
   String get url => 'http://127.0.0.1:${_server.port}';
 
@@ -247,23 +241,34 @@ class FakeNtfyServer {
           .split(',')
           .where((t) => t.isNotEmpty)
           .toSet();
+      // The stream runs on the raw socket (body until close), so a relay
+      // restart can cut exactly the subscriptions, on every OS.
       req.response
-        ..bufferOutput = false
-        ..headers.contentType = ContentType('application', 'x-ndjson');
-      final entry = (topics, req.response);
+        ..headers.contentType = ContentType('application', 'x-ndjson')
+        ..headers.chunkedTransferEncoding = false
+        ..headers.set('connection', 'close');
+      final sock = await req.response.detachSocket();
+      final entry = (topics, sock);
       _subs.add(entry);
-      req.response.write(_line({'event': 'open', 'topic': topics.join(',')}));
+      sock.write(_line({'event': 'open', 'topic': topics.join(',')}));
       final since = req.uri.queryParameters['since'];
       if (since != null) {
         final t = since == 'all' ? 0 : int.parse(since);
         for (final m in _cache) {
           if (topics.contains(m['topic']) && (m['time'] as int) >= t) {
-            req.response.write('${jsonEncode(m)}\n');
+            sock.write('${jsonEncode(m)}\n');
           }
         }
       }
-      await req.response.flush();
-      req.response.done.whenComplete(() => _subs.remove(entry)).ignore();
+      await sock.flush();
+      sock.listen(
+        (_) {},
+        onError: (_) {},
+        onDone: () {
+          _subs.remove(entry);
+          sock.destroy();
+        },
+      );
       return;
     }
     if (req.method == 'POST' || req.method == 'PUT') {
@@ -287,11 +292,11 @@ class FakeNtfyServer {
         _line({'event': 'message', 'topic': topic, 'message': body}),
       ) as Map<String, Object?>;
       if (req.headers.value('cache') != 'no') _cache.add(msg);
-      for (final (ts, resp) in _subs.toList()) {
+      for (final (ts, sock) in _subs.toList()) {
         if (ts.contains(topic)) {
           try {
-            resp.write('${jsonEncode(msg)}\n');
-            await resp.flush();
+            sock.write('${jsonEncode(msg)}\n');
+            await sock.flush();
           } catch (_) {}
         }
       }
@@ -303,56 +308,17 @@ class FakeNtfyServer {
     await req.response.close();
   }
 
-  /// Drops every open connection, subscriptions included (relay restart).
-  /// The sockets are destroyed: a graceful close of a streaming response
-  /// does not reach the client on every OS.
+  /// Drops every open subscription (relay restart): their sockets are
+  /// destroyed, which every OS reports to the client.
   Future<void> dropSubscribers() async {
-    _subs.clear();
-    for (final s in _sockets.open.toList()) {
-      s.destroy();
+    for (final (_, sock) in _subs.toList()) {
+      sock.destroy();
     }
-    _sockets.open.clear();
+    _subs.clear();
   }
 
   Future<void> close() async {
     await dropSubscribers();
     await _server.close(force: true);
-  }
-}
-
-/// A server socket that remembers its open connections, so the fake relay
-/// can cut them like a restart would.
-class _TrackingServerSocket extends Stream<Socket> implements ServerSocket {
-  final ServerSocket _inner;
-  final open = <Socket>{};
-  _TrackingServerSocket(this._inner);
-
-  @override
-  StreamSubscription<Socket> listen(
-    void Function(Socket)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) => _inner
-      .map((s) {
-        open.add(s);
-        s.done.whenComplete(() => open.remove(s)).ignore();
-        return s;
-      })
-      .listen(
-        onData,
-        onError: onError,
-        onDone: onDone,
-        cancelOnError: cancelOnError,
-      );
-
-  @override
-  InternetAddress get address => _inner.address;
-  @override
-  int get port => _inner.port;
-  @override
-  Future<ServerSocket> close() async {
-    await _inner.close();
-    return this;
   }
 }
