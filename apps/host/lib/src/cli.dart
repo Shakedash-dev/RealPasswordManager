@@ -148,6 +148,11 @@ Future<int> runRpm(
     handshake: Duration(
       milliseconds: int.tryParse(env['RPM_HANDSHAKE_MS'] ?? '') ?? 15000,
     ),
+    openWait: Duration(
+      milliseconds: int.tryParse(env['RPM_OPEN_WAIT_MS'] ?? '') ?? 80000,
+    ),
+    onOpenApp: (phone) =>
+        stderr.writeln('Open RPM on $phone to answer (waiting for it)...'),
   );
   try {
     switch (cmd.name) {

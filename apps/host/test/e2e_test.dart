@@ -4,6 +4,7 @@
 @Timeout(Duration(minutes: 5))
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -239,6 +240,56 @@ void main() {
     final r = await pairRun(rpmHome: rpmHome);
     expect(r.exitCode, 0, reason: '${r.stderr}');
   }
+
+  test('iPhone (wakes on open): realpm waits, asks to open the app, '
+      'and the request is answered when it opens', () async {
+    await listener.stop();
+    keeper = Keeper(
+      name: 'iPhone',
+      staticKey: await NoiseKeyPair.generate(),
+      vault: vault,
+      ui: ui,
+      wakesOnOpen: true,
+    );
+    await keeper.setRecoveryKey((await phrase.keyPair()).pk);
+    var seen = <String, int>{};
+    RelayKeeperListener appOpen() => RelayKeeperListener(
+      keeperRelay,
+      keeper,
+      catchUp: RelayCatchUp(seen: seen, onChanged: (s) => seen = Map.of(s)),
+    );
+    listener = appOpen();
+    await listener.start();
+    await pair();
+    final k = jsonDecode(File('$home/keeper.json').readAsStringSync());
+    expect(k['wake'], 'open');
+    var r = await realpm(['add', 'Bank', '--stdin'], stdinText: 'p4ss');
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    await keeperDown(); // the user leaves the app
+
+    final p = await Process.start(rpmExe, [
+      'get',
+      'Bank',
+      '--stdout',
+    ], environment: _env({'RPM_HOME': home, 'RPM_RELAY': relayServer.url}));
+    await p.stdin.close();
+    final out = p.stdout.fold<List<int>>([], (a, b) => a..addAll(b));
+    final err = StringBuffer();
+    final asked = Completer<void>();
+    p.stderr.transform(utf8.decoder).listen((t) {
+      err.write(t);
+      if (t.contains('Open RPM on iPhone') && !asked.isCompleted) {
+        asked.complete();
+      }
+    });
+    await asked.future.timeout(const Duration(seconds: 20));
+    await Future<void>.delayed(const Duration(seconds: 2));
+    listener = appOpen(); // the user opens the app
+    await listener.start();
+    expect(await p.exitCode, 0, reason: '$err');
+    expect(utf8.decode(await out), 'p4ss');
+    expect(vault.prompts.last.label, 'Bank');
+  });
 
   test('pair: confirms host name on phone, store permissions', () async {
     await pair();

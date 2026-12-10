@@ -143,6 +143,12 @@ class Keeper {
   /// "internal error"; the app logs the details here.
   final void Function(Object error, StackTrace stack)? onInternalError;
 
+  /// This phone only listens while its app is open (iPhone): the computer
+  /// is told (`wake: open` in the pairing and ping answers) so it waits
+  /// longer, asks the user to open the app, and has the relay cache its
+  /// messages until the app picks them up.
+  final bool wakesOnOpen;
+
   PairingOffer? _offer;
   final _hostListeners = <Future<void> Function()>[];
   final _lastPrompt = <String, DateTime>{};
@@ -167,6 +173,7 @@ class Keeper {
     this.limits = const KeeperLimits(),
     this.onAudit,
     this.onInternalError,
+    this.wakesOnOpen = false,
   }) : state = state ?? KeeperState(),
        now = now ?? DateTime.now;
 
@@ -656,6 +663,7 @@ class Keeper {
         'name': name,
         'version': protocolVersion,
         'next': first,
+        if (wakesOnOpen) 'wake': 'open',
       }).encode(),
     );
     return (ch, host, null);
@@ -776,6 +784,7 @@ class Keeper {
         return okResponse(id, {
           'name': name,
           'version': protocolVersion,
+          if (wakesOnOpen) 'wake': 'open',
           'recovery_pub': state.recoveryPub == null
               ? null
               : hexEncode(state.recoveryPub!),

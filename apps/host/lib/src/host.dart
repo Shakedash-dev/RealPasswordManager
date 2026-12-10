@@ -92,12 +92,24 @@ class RpmHost {
   /// How long to wait for the phone's handshake reply, per attempt.
   final Duration handshake;
 
+  /// For a phone that wakes on open (iPhone): how long to wait for the user
+  /// to open the app, and after how long to ask them to ([onOpenApp]).
+  final Duration openWait;
+  final Duration openHintAfter;
+
+  /// Called when a phone that wakes on open has not answered within
+  /// [openHintAfter]: the user should open RPM on it.
+  void Function(String phoneName)? onOpenApp;
+
   RpmHost(
     this.store, {
     this.relay,
     this.addr,
     this.handshake = const Duration(seconds: 15),
     this.persistent = false,
+    this.openWait = const Duration(seconds: 80),
+    this.openHintAfter = const Duration(seconds: 3),
+    this.onOpenApp,
   });
 
   KeeperInfo? get phone => store.keeper;
@@ -118,13 +130,18 @@ class RpmHost {
 
   RelayDialer _dialerFor(KeeperInfo k) {
     final url = relay ?? k.relay!;
-    final key = '$url|${k.h2k}|${k.k2h}';
+    final key = '$url|${k.h2k}|${k.k2h}|${k.wakeOnOpen}';
     if (_dialer != null && _dialerKey == key) return _dialer!;
     _dialer?.close();
     _relay?.close();
     final r = _relay = NtfyRelay(url);
     _dialerKey = key;
-    return _dialer = RelayDialer(r, outTopic: k.h2k!, inTopic: k.k2h!);
+    return _dialer = RelayDialer(
+      r,
+      outTopic: k.h2k!,
+      inTopic: k.k2h!,
+      cache: k.wakeOnOpen,
+    );
   }
 
   /// Opens the relay subscription ahead of the first operation.
@@ -188,6 +205,12 @@ class RpmHost {
       );
     }
     final (hostKey, _) = await store.hostIdentity();
+    // A phone that wakes on open gets the request from the relay's cache
+    // when the app opens: one long wait, no resend (a second copy would be
+    // picked up later as a stale prompt).
+    final wake = k.wakeOnOpen && addr == null;
+    final maxAttempt = wake ? 0 : 1;
+    final wait = wake && openWait > handshake ? openWait : handshake;
     for (var attempt = 0; ; attempt++) {
       final FramedConnection conn;
       NtfyRelay? own;
@@ -202,45 +225,61 @@ class RpmHost {
         } else {
           // One operation: a relay connection of its own, closed with it.
           final r = own = NtfyRelay(relay ?? k.relay!);
-          conn = await relayConnect(r, outTopic: k.h2k!, inTopic: k.k2h!);
+          conn = await relayConnect(
+            r,
+            outTopic: k.h2k!,
+            inTopic: k.k2h!,
+            cache: wake,
+          );
         }
       } on TimeoutException {
         own?.close();
-        if (attempt >= 1) throw _unreachable();
+        if (attempt >= maxAttempt) throw _unreachable(k);
         continue;
       } on RelayException catch (e) {
         own?.close();
-        if (attempt >= 1) {
+        if (attempt >= maxAttempt) {
           throw HostException(HostError.unreachable, 'relay: ${e.message}');
         }
         continue;
       }
+      final hint = wake
+          ? Timer(openHintAfter, () => onOpenApp?.call(k.name))
+          : null;
       final c = RpmClient.deferred(
         conn,
         hostKey: hostKey,
         keeperPub: k.pub,
-        timeout: handshake,
+        timeout: wait,
         tokens: store.sessionTokens,
+        onHandshake: () => hint?.cancel(),
       );
       try {
         return await f(c, k);
       } on HandshakeTimeout {
-        if (attempt >= 1) throw _unreachable();
+        if (attempt >= maxAttempt) throw _unreachable(k);
       } finally {
+        hint?.cancel();
         _closeLater(c, own);
       }
     }
   }
 
-  HostException _unreachable() => HostException(
+  HostException _unreachable(KeeperInfo k) => HostException(
     HostError.unreachable,
-    'the phone did not answer. Is RPM Keeper running and online? '
-    '(It needs internet access; any network works. If its status '
-    'line says the relay refused a reply, the relay hit a limit.)',
+    k.wakeOnOpen
+        ? '${k.name} did not answer. Open RPM on it when the computer asks '
+              '(it can only answer while the app is open), and check that it '
+              'is online.'
+        : 'the phone did not answer. Is RPM Keeper running and online? '
+              '(It needs internet access; any network works. If its status '
+              'line says the relay refused a reply, the relay hit a limit.)',
   );
 
   Future<PhoneStatus> ping() => withPhone((c, k) async {
     final r = await c.request(Op.ping, {});
+    final wake = r.json['wake'] == 'open';
+    if (wake != k.wakeOnOpen) store.keeper = k.withWakeOnOpen(wake);
     return PhoneStatus(
       '${r.json['name']}',
       (r.json['version'] as num).toInt(),
@@ -309,6 +348,7 @@ class RpmHost {
               relay: url,
               h2k: h2k,
               k2h: k2h,
+              wakeOnOpen: resp.json['wake'] == 'open',
             );
             return phoneName;
           } on RpmError {

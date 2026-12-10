@@ -13,9 +13,10 @@ class RelayException implements Exception {
 
 /// [Relay] over an ntfy server (https://ntfy.sh by default).
 ///
-/// Publish: `POST {base}/{topic}` with `Cache: no` (the server keeps no copy)
-/// and `Firebase: no` (not forwarded to Google push). Subscribe: streaming
-/// `GET {base}/{t1,t2}/json`, one JSON object per line.
+/// Publish: `POST {base}/{topic}` with `Cache: no` (the server keeps no copy;
+/// `Cache: yes` only for a phone that wakes on open) and `Firebase: no` (not
+/// forwarded to Google push). Subscribe: streaming
+/// `GET {base}/{t1,t2}/json[?since=...]`, one JSON object per line.
 class NtfyRelay implements Relay {
   final Uri base;
   final HttpClient _http;
@@ -36,11 +37,11 @@ class NtfyRelay implements Relay {
   Uri _u(String path) => base.resolve(path);
 
   @override
-  Future<void> publish(String topic, String body) async {
+  Future<void> publish(String topic, String body, {bool cache = false}) async {
     for (var attempt = 0; ; attempt++) {
       final req = await _http.postUrl(_u(topic));
       req.headers
-        ..set('Cache', 'no')
+        ..set('Cache', cache ? 'yes' : 'no')
         ..set('Firebase', 'no')
         ..contentType = ContentType('text', 'plain', charset: 'utf-8');
       req.add(utf8.encode(body));
@@ -80,8 +81,8 @@ class NtfyRelay implements Relay {
   }
 
   @override
-  RelaySubscription subscribe(List<String> topics) =>
-      _NtfySub(this, topics).._start();
+  RelaySubscription subscribe(List<String> topics, {String? since}) =>
+      _NtfySub(this, topics, since).._start();
 
   void close() => _http.close(force: true);
 }
@@ -97,6 +98,7 @@ String _ntfyError(String body) {
 class _NtfySub implements RelaySubscription {
   final NtfyRelay _r;
   final List<String> topics;
+  final String? since;
   final _ready = Completer<void>();
   final _events = StreamController<RelayEvent>.broadcast();
   HttpClientRequest? _req;
@@ -104,7 +106,7 @@ class _NtfySub implements RelaySubscription {
   Timer? _idle;
   bool _closed = false;
 
-  _NtfySub(this._r, this.topics);
+  _NtfySub(this._r, this.topics, this.since);
 
   @override
   Future<void> get ready => _ready.future;
@@ -118,7 +120,10 @@ class _NtfySub implements RelaySubscription {
 
   Future<void> _start() async {
     try {
-      final req = await _r._http.getUrl(_r._u('${topics.join(',')}/json'));
+      final q = since == null
+          ? ''
+          : '?since=${Uri.encodeQueryComponent(since!)}';
+      final req = await _r._http.getUrl(_r._u('${topics.join(',')}/json$q'));
       _req = req;
       final resp = await req.close();
       if (resp.statusCode != 200) {
@@ -153,9 +158,16 @@ class _NtfySub implements RelaySubscription {
       case 'open':
         if (!_ready.isCompleted) _ready.complete();
       case 'message':
-        final t = j['topic'], m = j['message'];
+        final t = j['topic'], m = j['message'], id = j['id'], time = j['time'];
         if (t is String && m is String && !_events.isClosed) {
-          _events.add(RelayEvent(t, m));
+          _events.add(
+            RelayEvent(
+              t,
+              m,
+              id: id is String ? id : null,
+              time: time is num ? time.toInt() : null,
+            ),
+          );
         }
     }
   }
@@ -190,11 +202,13 @@ class _NtfySub implements RelaySubscription {
   }
 }
 
-/// Minimal ntfy-compatible server for tests and local development: no
-/// cache, 4096-byte message limit, optional rate limit. Not for production.
+/// Minimal ntfy-compatible server for tests and local development: caches
+/// messages unless `Cache: no`, `since` as Unix seconds or `all`, 4096-byte
+/// message limit, optional rate limit. Not for production.
 class FakeNtfyServer {
   final HttpServer _server;
   final _subs = <(Set<String>, HttpResponse)>[];
+  final _cache = <Map<String, Object?>>[];
   int _id = 0;
   int published = 0;
   final int maxBody;
@@ -233,6 +247,15 @@ class FakeNtfyServer {
       final entry = (topics, req.response);
       _subs.add(entry);
       req.response.write(_line({'event': 'open', 'topic': topics.join(',')}));
+      final since = req.uri.queryParameters['since'];
+      if (since != null) {
+        final t = since == 'all' ? 0 : int.parse(since);
+        for (final m in _cache) {
+          if (topics.contains(m['topic']) && (m['time'] as int) >= t) {
+            req.response.write('${jsonEncode(m)}\n');
+          }
+        }
+      }
       await req.response.flush();
       req.response.done.whenComplete(() => _subs.remove(entry)).ignore();
       return;
@@ -254,12 +277,14 @@ class FakeNtfyServer {
       }
       published++;
       final topic = path.substring(1);
+      final msg = jsonDecode(
+        _line({'event': 'message', 'topic': topic, 'message': body}),
+      ) as Map<String, Object?>;
+      if (req.headers.value('cache') != 'no') _cache.add(msg);
       for (final (ts, resp) in _subs.toList()) {
         if (ts.contains(topic)) {
           try {
-            resp.write(
-              _line({'event': 'message', 'topic': topic, 'message': body}),
-            );
+            resp.write('${jsonEncode(msg)}\n');
             await resp.flush();
           } catch (_) {}
         }

@@ -107,7 +107,14 @@ class WaitingForPhone extends StatelessWidget {
                       child: CircularProgressIndicator(strokeWidth: 2.5),
                     ),
                     const SizedBox(width: 14),
-                    Text('Reaching the phone...', style: t.bodyMedium),
+                    Flexible(
+                      child: Text(
+                        pending.openApp
+                            ? 'Open RPM on $phoneName to answer.'
+                            : 'Reaching the phone...',
+                        style: t.bodyMedium,
+                      ),
+                    ),
                   ],
                 )
               else

@@ -29,6 +29,7 @@ class RpmClient {
   Uint8List? _keeperPub;
   Duration _hsTimeout = const Duration(seconds: 15);
   DateTime Function() _now = DateTime.now;
+  void Function()? _onHandshake;
 
   RpmClient(SecureChannel channel, {this.tokens}) : _channel = channel;
 
@@ -47,12 +48,14 @@ class RpmClient {
     Duration timeout = const Duration(seconds: 15),
     SessionTokens? tokens,
     DateTime Function()? now,
+    void Function()? onHandshake,
   }) => RpmClient._deferred(tokens)
     .._conn = conn
     .._hostKey = hostKey
     .._keeperPub = keeperPub
     .._hsTimeout = timeout
-    .._now = now ?? DateTime.now;
+    .._now = now ?? DateTime.now
+    .._onHandshake = onHandshake;
 
   /// Connects as an already-paired host (Noise_IK).
   static Future<RpmClient> connect(
@@ -145,6 +148,7 @@ class RpmClient {
           timeout: _hsTimeout,
           early: early ? m : null,
         );
+        _onHandshake?.call();
       }
       if (!early) await channel.send(msg(id));
       while (true) {

@@ -24,7 +24,11 @@ const relayChunkBytes = 2400;
 class RelayEvent {
   final String topic;
   final String body;
-  RelayEvent(this.topic, this.body);
+
+  /// The relay's message id and time (Unix seconds), when it gives them.
+  final String? id;
+  final int? time;
+  RelayEvent(this.topic, this.body, {this.id, this.time});
 }
 
 abstract class RelaySubscription {
@@ -36,8 +40,14 @@ abstract class RelaySubscription {
 }
 
 abstract class Relay {
-  Future<void> publish(String topic, String body);
-  RelaySubscription subscribe(List<String> topics);
+  /// [cache]: the relay keeps a copy for subscribers that connect later
+  /// (for a phone that only listens while its app is open, see
+  /// [RelayCatchUp]). Off by default: only live subscribers get it.
+  Future<void> publish(String topic, String body, {bool cache = false});
+
+  /// [since]: also deliver cached messages from that point, as the relay
+  /// understands it (ntfy: a Unix time in seconds, a message id or `all`).
+  RelaySubscription subscribe(List<String> topics, {String? since});
 
   /// Opens the connection publishes will use (TCP + TLS) ahead of time, so
   /// the first publish does not pay for it. Best effort.
@@ -174,12 +184,16 @@ class _Pipe {
   /// Told about each publish outcome (the keeper shows relay trouble).
   final void Function(Object? error)? onPublish;
 
+  /// Ask the relay to keep copies (host to a phone that wakes on open).
+  final bool cache;
+
   _Pipe(
     this.relay,
     this.outTopic,
     this.sid, {
     this.announceClose = true,
     this.onPublish,
+    this.cache = false,
   }) : maxBuffered = 256;
 
   Stream<List<int>> get input => _in.stream;
@@ -211,7 +225,7 @@ class _Pipe {
     final f = () async {
       if (_in.isClosed && !m.close) return;
       try {
-        await relay.publish(outTopic, m.encode());
+        await relay.publish(outTopic, m.encode(), cache: cache);
         onPublish?.call(null);
       } catch (e) {
         onPublish?.call(e);
@@ -268,6 +282,7 @@ Future<FramedConnection> relayConnect(
   required String outTopic,
   required String inTopic,
   Duration readyTimeout = const Duration(seconds: 15),
+  bool cache = false,
 }) async {
   final sid = _newSid();
   final sub = relay.subscribe([inTopic]);
@@ -275,7 +290,7 @@ Future<FramedConnection> relayConnect(
   final warming = relay.warm().catchError((_) {});
   await sub.ready.timeout(readyTimeout);
   await warming;
-  final pipe = _Pipe(relay, outTopic, sid);
+  final pipe = _Pipe(relay, outTopic, sid, cache: cache);
   final s = sub.events.listen(
     (e) {
       if (e.topic != inTopic) return;
@@ -309,6 +324,9 @@ class RelayDialer {
   final String outTopic;
   final String inTopic;
   final Duration readyTimeout;
+
+  /// Messages to the phone are cached on the relay (it wakes on open).
+  final bool cache;
   RelaySubscription? _sub;
   StreamSubscription<RelayEvent>? _events;
   Future<void>? _ready;
@@ -319,6 +337,7 @@ class RelayDialer {
     required this.outTopic,
     required this.inTopic,
     this.readyTimeout = const Duration(seconds: 15),
+    this.cache = false,
   });
 
   /// Whether the shared subscription is up (or coming up).
@@ -372,7 +391,7 @@ class RelayDialer {
   Future<FramedConnection> connect() async {
     await _ensure();
     final sid = _newSid();
-    final pipe = _Pipe(relay, outTopic, sid);
+    final pipe = _Pipe(relay, outTopic, sid, cache: cache);
     _pipes[sid] = pipe;
     return FramedConnection(
       pipe.input,
@@ -392,6 +411,50 @@ class RelayDialer {
   Future<void> close() async => _drop(RelayException('closed'));
 }
 
+/// Where a keeper that only listens while its app is open (iPhone) picked
+/// up last time. On every (re)subscribe it asks the relay for what was
+/// cached since then, at most [maxAge] back, and skips relay message ids it
+/// has already handled, so a request sent while the app was closed is
+/// answered when it opens, and none is handled twice.
+class RelayCatchUp {
+  /// Older requests are ignored: the computer stops waiting before this.
+  final Duration maxAge;
+
+  /// Relay message ids already handled, with their time (Unix seconds).
+  final Map<String, int> seen;
+
+  /// Called after [seen] changed, to persist it.
+  final void Function(Map<String, int> seen)? onChanged;
+
+  final DateTime Function() now;
+
+  RelayCatchUp({
+    this.maxAge = const Duration(seconds: 90),
+    Map<String, int>? seen,
+    this.onChanged,
+    DateTime Function()? now,
+  }) : seen = seen ?? {},
+       now = now ?? DateTime.now;
+
+  int get _nowSec => now().millisecondsSinceEpoch ~/ 1000;
+
+  /// The `since` to subscribe with: maxAge back.
+  String get since => '${_nowSec - maxAge.inSeconds}';
+
+  /// Whether to handle this event (new and recent); records it.
+  bool admit(RelayEvent e) {
+    final id = e.id;
+    if (id == null) return true; // a relay without ids: live only
+    if (seen.containsKey(id)) return false;
+    final t = e.time ?? _nowSec;
+    final cutoff = _nowSec - maxAge.inSeconds;
+    seen[id] = t;
+    seen.removeWhere((_, v) => v < cutoff - 60);
+    onChanged?.call(seen);
+    return t >= cutoff;
+  }
+}
+
 /// Keeper side: subscribes to the host->keeper topic of every paired host
 /// (plus the pairing topic while an invite is open) and hands each new
 /// session to [Keeper.serve].
@@ -402,6 +465,9 @@ class RelayKeeperListener {
 
   /// Called with true/false when the relay subscription comes up or drops.
   final void Function(bool online)? onStatus;
+
+  /// Set for a keeper that only listens while its app is open.
+  final RelayCatchUp? catchUp;
 
   RelaySubscription? _sub;
   StreamSubscription<RelayEvent>? _events;
@@ -423,7 +489,16 @@ class RelayKeeperListener {
     this.keeper, {
     this.maxSessionsPerTopic = 8,
     this.onStatus,
+    this.catchUp,
   });
+
+  /// The app came back to the front: the old stream is likely dead (the
+  /// OS froze it), so subscribe again now instead of waiting for a retry.
+  Future<void> wake() async {
+    if (!_running) return;
+    _backoff = 1;
+    await refresh(force: true);
+  }
 
   Map<String, String> _computeRoutes() => {
     for (final h in keeper.state.hosts.values)
@@ -470,7 +545,7 @@ class RelayKeeperListener {
       if (_running) _setOnline(true); // nothing to listen to; not an error
       return;
     }
-    final sub = relay.subscribe(_routes.keys.toList());
+    final sub = relay.subscribe(_routes.keys.toList(), since: catchUp?.since);
     _sub = sub;
     _events = sub.events.listen(
       _onEvent,
@@ -519,6 +594,7 @@ class RelayKeeperListener {
   void _onEvent(RelayEvent e) {
     final out = _routes[e.topic];
     if (out == null) return;
+    if (catchUp != null && !catchUp!.admit(e)) return;
     final m = _Msg.decode(e.body);
     if (m == null) return;
     final key = '${e.topic}/${m.sid}';
@@ -635,13 +711,18 @@ class InviteWaiter {
   }
 }
 
-/// In-process relay for tests: same semantics as ntfy without a cache
-/// (only live subscribers receive a message).
+/// In-process relay for tests: same semantics as ntfy, including the cache
+/// for messages published with `cache: true` and `since` (Unix seconds or
+/// `all`).
 class MemoryRelay implements Relay {
   final _subs = <_MemSub>{};
+  final _cached = <RelayEvent>[];
   int published = 0;
+  int _id = 0;
   final int maxBody;
-  MemoryRelay({this.maxBody = 4096});
+  DateTime Function() now;
+  MemoryRelay({this.maxBody = 4096, DateTime Function()? now})
+    : now = now ?? DateTime.now;
 
   /// When set, publishes to topics it accepts throw this (quota, outage).
   Object? Function(String topic)? failWith;
@@ -650,23 +731,41 @@ class MemoryRelay implements Relay {
   Future<void> warm() async {}
 
   @override
-  Future<void> publish(String topic, String body) async {
+  Future<void> publish(String topic, String body, {bool cache = false}) async {
     final f = failWith?.call(topic);
     if (f != null) throw f;
     if (utf8.encode(body).length > maxBody) {
       throw StateError('relay: message too large');
     }
     published++;
+    final e = RelayEvent(
+      topic,
+      body,
+      id: '${++_id}',
+      time: now().millisecondsSinceEpoch ~/ 1000,
+    );
+    if (cache) _cached.add(e);
     await Future<void>.delayed(Duration.zero);
     for (final s in _subs.toList()) {
-      if (s.topics.contains(topic)) s._c.add(RelayEvent(topic, body));
+      if (s.topics.contains(topic)) s._c.add(e);
     }
   }
 
   @override
-  RelaySubscription subscribe(List<String> topics) {
+  RelaySubscription subscribe(List<String> topics, {String? since}) {
     final s = _MemSub(this, topics.toSet());
     _subs.add(s);
+    if (since != null) {
+      final t = since == 'all' ? 0 : int.parse(since);
+      final old = _cached
+          .where((e) => s.topics.contains(e.topic) && e.time! >= t)
+          .toList();
+      scheduleMicrotask(() {
+        for (final e in old) {
+          if (!s._c.isClosed) s._c.add(e);
+        }
+      });
+    }
     return s;
   }
 
@@ -712,7 +811,7 @@ class SlowRelay implements Relay {
     : connectCost = connectCost ?? rtt * 2;
 
   @override
-  Future<void> publish(String topic, String body) async {
+  Future<void> publish(String topic, String body, {bool cache = false}) async {
     publishes++;
     if (!_publishWarm) {
       _publishWarm = true;
@@ -720,7 +819,7 @@ class SlowRelay implements Relay {
     }
     final delivered = Future<void>.delayed(
       rtt,
-      () => inner.publish(topic, body),
+      () => inner.publish(topic, body, cache: cache),
     );
     await Future<void>.delayed(rtt);
     await delivered;
@@ -738,9 +837,9 @@ class SlowRelay implements Relay {
   bool get warmed => _publishWarm;
 
   @override
-  RelaySubscription subscribe(List<String> topics) {
+  RelaySubscription subscribe(List<String> topics, {String? since}) {
     subscribes++;
-    return _SlowSub(inner.subscribe(topics), connectCost + rtt);
+    return _SlowSub(inner.subscribe(topics, since: since), connectCost + rtt);
   }
 }
 

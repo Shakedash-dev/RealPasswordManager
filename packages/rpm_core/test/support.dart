@@ -80,6 +80,7 @@ class Rig {
     SoftwareVault? vault,
     bool withPhrase = true,
     KeeperLimits limits = const KeeperLimits(),
+    bool wakesOnOpen = false,
   }) async {
     final r = Rig();
     r.keeperKey = await NoiseKeyPair.generate();
@@ -93,6 +94,7 @@ class Rig {
       now: r.clock.call,
       limits: limits,
       onStateChanged: (_) async => r.persisted++,
+      wakesOnOpen: wakesOnOpen,
     );
     r.ui.codeSource = () => r.keeper.debugLastCode;
     r.phrase = RecoveryPhrase.generate();

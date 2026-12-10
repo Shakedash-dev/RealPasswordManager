@@ -92,6 +92,10 @@ class KeeperInfo {
   /// Legacy direct-TCP address (paired before the relay transport).
   final String? address;
 
+  /// The phone only listens while its app is open (iPhone): requests are
+  /// cached on the relay and the computer waits for the user to open it.
+  final bool wakeOnOpen;
+
   KeeperInfo(
     this.name,
     this.pub, {
@@ -99,7 +103,18 @@ class KeeperInfo {
     this.h2k,
     this.k2h,
     this.address,
+    this.wakeOnOpen = false,
   });
+
+  KeeperInfo withWakeOnOpen(bool w) => KeeperInfo(
+    name,
+    pub,
+    relay: relay,
+    h2k: h2k,
+    k2h: k2h,
+    address: address,
+    wakeOnOpen: w,
+  );
 
   bool get viaRelay => relay != null && h2k != null && k2h != null;
 
@@ -110,6 +125,7 @@ class KeeperInfo {
     if (h2k != null) 'h2k': h2k,
     if (k2h != null) 'k2h': k2h,
     if (address != null) 'addr': address,
+    if (wakeOnOpen) 'wake': 'open',
   };
   static KeeperInfo fromJson(Map<String, dynamic> j) => KeeperInfo(
     j['name'] as String,
@@ -118,6 +134,7 @@ class KeeperInfo {
     h2k: j['h2k'] as String?,
     k2h: j['k2h'] as String?,
     address: j['addr'] as String?,
+    wakeOnOpen: j['wake'] == 'open',
   );
 }
 

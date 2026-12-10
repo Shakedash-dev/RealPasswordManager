@@ -15,14 +15,25 @@ class Pending {
 
   /// Progress text for multi-entry operations ("3 of 12").
   final String? progress;
-  const Pending(this.title, {this.code, this.progress});
+
+  /// The phone only answers while its app is open and has not answered
+  /// yet: ask the user to open it.
+  final bool openApp;
+  const Pending(this.title, {this.code, this.progress, this.openApp = false});
 }
 
 /// The desktop app's state. All crypto and phone traffic goes through
 /// [RpmHost], the same code the `realpm` CLI runs, on the same store.
 class DesktopController extends ChangeNotifier {
   final RpmHost host;
-  DesktopController(this.host);
+  DesktopController(this.host) {
+    host.onOpenApp = (_) {
+      final p = pending;
+      if (p != null && p.code == null) {
+        _set(Pending(p.title, progress: p.progress, openApp: true));
+      }
+    };
+  }
 
   /// Keeps the relay connection open between operations (the startup ping
   /// opens it), so each request skips the subscribe and TLS setup.
