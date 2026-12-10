@@ -44,6 +44,7 @@ jobs:
     # the owner's Apple developer account), then integration_test in the app
     # on a simulator against the real Swift bridge.
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -58,7 +59,7 @@ jobs:
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r,l in d.items() if 'iOS' in r for x in l if x['name'].startswith('iPhone')))")
           xcrun simctl boot "$udid"
-          flutter test integration_test -d "$udid"
+          flutter test integration_test -d "$udid" -r expanded
   desktop:
     # Widget tests, then integration_test inside the real native app on each
     # OS: keyring (macOS sandbox included), pair, save, unlock, clipboard.
