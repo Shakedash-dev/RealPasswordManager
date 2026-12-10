@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -87,12 +88,18 @@ void main() {
       await pc.close();
       await waiter.close();
 
+      void log(String m) {
+        if (Platform.environment['RPM_TRACE'] != null) {
+          print('[trace ${DateTime.now().toIso8601String()}] $m');
+        }
+      }
+
       Future<String> roundTrip() async {
-        final c = await RpmClient.connect(
-          await relayConnect(relay, outTopic: h2k, inTopic: k2h),
-          hostKey: hk,
-          keeperPub: pub,
-        );
+        log('connect');
+        final conn = await relayConnect(relay, outTopic: h2k, inTopic: k2h);
+        log('subscribed; handshake (keeper online=${listener.online})');
+        final c = await RpmClient.connect(conn, hostKey: hk, keeperPub: pub);
+        log('handshake done');
         final created = await c.createEntry({
           'type': 'password',
           'label': 'L${DateTime.now().microsecondsSinceEpoch}',
@@ -106,8 +113,10 @@ void main() {
       }
 
       expect(await roundTrip(), 'pw');
+      log('drop');
       await server.dropSubscribers();
       await Future<void>.delayed(const Duration(milliseconds: 1500));
+      log('after drop: online=${listener.online} subs=${server.subscribers}');
       expect(listener.online, isTrue);
       expect(await roundTrip(), 'pw');
       expect(Uint8List.fromList(pub), rig.keeperKey.pub);

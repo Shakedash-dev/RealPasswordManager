@@ -308,6 +308,9 @@ class FakeNtfyServer {
     await req.response.close();
   }
 
+  /// Open subscriptions (tests).
+  int get subscribers => _subs.length;
+
   /// Drops every open subscription (relay restart): their sockets are
   /// destroyed, which every OS reports to the client.
   Future<void> dropSubscribers() async {
