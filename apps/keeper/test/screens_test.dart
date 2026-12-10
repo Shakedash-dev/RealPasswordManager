@@ -434,7 +434,11 @@ void main() {
     final shown = t.widget<PhraseShowScreen>(find.byType(PhraseShowScreen));
     final words = [...shown.words];
     expect(words, hasLength(24));
-    expect(find.text(words.last), findsOneWidget);
+    // A phrase may repeat a word (BIP39 allows it): count every occurrence.
+    expect(
+      find.text(words.last),
+      findsNWidgets(words.where((w) => w == words.last).length),
+    );
     expect(
       (c.platform as FakePlatform).secure,
       isNull,
