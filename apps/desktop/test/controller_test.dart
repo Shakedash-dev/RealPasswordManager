@@ -112,10 +112,12 @@ void main() {
       final path = '${rig.tmp.path}/b.rpmbackup';
       expect(c.backup(path), 1);
       expect(c.backupStale, isFalse);
-      expect(
-        (Process.runSync('stat', ['-c', '%a', path]).stdout as String).trim(),
-        '600',
-      );
+      if (!Platform.isWindows) {
+        final args = Platform.isMacOS
+            ? ['-f', '%Lp', path]
+            : ['-c', '%a', path];
+        expect((Process.runSync('stat', args).stdout as String).trim(), '600');
+      }
       // Overwriting an existing backup works too.
       expect(c.backup(path), 1);
 
