@@ -216,12 +216,18 @@ class FakeNtfyServer {
   /// When set, every Nth publish gets a 429 with Retry-After: 1.
   int? throttleEvery;
 
-  FakeNtfyServer._(this._server, this.maxBody) {
+  final _TrackingServerSocket _sockets;
+
+  FakeNtfyServer._(this._server, this._sockets, this.maxBody) {
     _server.listen(_handle);
   }
 
-  static Future<FakeNtfyServer> start({int maxBody = 4096}) async =>
-      FakeNtfyServer._(await HttpServer.bind('127.0.0.1', 0), maxBody);
+  static Future<FakeNtfyServer> start({int maxBody = 4096}) async {
+    final ss = _TrackingServerSocket(
+      await ServerSocket.bind(InternetAddress.loopbackIPv4, 0),
+    );
+    return FakeNtfyServer._(HttpServer.listenOn(ss), ss, maxBody);
+  }
 
   String get url => 'http://127.0.0.1:${_server.port}';
 
@@ -297,18 +303,56 @@ class FakeNtfyServer {
     await req.response.close();
   }
 
-  /// Drops every open subscription (relay restart).
+  /// Drops every open connection, subscriptions included (relay restart).
+  /// The sockets are destroyed: a graceful close of a streaming response
+  /// does not reach the client on every OS.
   Future<void> dropSubscribers() async {
-    for (final (_, r) in _subs.toList()) {
-      try {
-        await r.close();
-      } catch (_) {}
-    }
     _subs.clear();
+    for (final s in _sockets.open.toList()) {
+      s.destroy();
+    }
+    _sockets.open.clear();
   }
 
   Future<void> close() async {
     await dropSubscribers();
     await _server.close(force: true);
+  }
+}
+
+/// A server socket that remembers its open connections, so the fake relay
+/// can cut them like a restart would.
+class _TrackingServerSocket extends Stream<Socket> implements ServerSocket {
+  final ServerSocket _inner;
+  final open = <Socket>{};
+  _TrackingServerSocket(this._inner);
+
+  @override
+  StreamSubscription<Socket> listen(
+    void Function(Socket)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => _inner
+      .map((s) {
+        open.add(s);
+        s.done.whenComplete(() => open.remove(s)).ignore();
+        return s;
+      })
+      .listen(
+        onData,
+        onError: onError,
+        onDone: onDone,
+        cancelOnError: cancelOnError,
+      );
+
+  @override
+  InternetAddress get address => _inner.address;
+  @override
+  int get port => _inner.port;
+  @override
+  Future<ServerSocket> close() async {
+    await _inner.close();
+    return this;
   }
 }
