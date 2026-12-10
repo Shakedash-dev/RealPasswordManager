@@ -81,15 +81,16 @@ class HomeScreen extends StatelessWidget {
                                   ActivityScreen(controller: controller),
                                 ),
                               ),
-                              IconButton(
-                                key: const Key('hide-status-notification'),
-                                tooltip: 'Turn off the "running in the background" notification',
-                                color: Colors.white,
-                                icon: const Icon(
-                                  Icons.notifications_off_outlined,
+                              if (!controller.wakesOnOpen)
+                                IconButton(
+                                  key: const Key('hide-status-notification'),
+                                  tooltip: 'Turn off the "running in the background" notification',
+                                  color: Colors.white,
+                                  icon: const Icon(
+                                    Icons.notifications_off_outlined,
+                                  ),
+                                  onPressed: controller.hideStatusNotification,
                                 ),
-                                onPressed: controller.hideStatusNotification,
-                              ),
                               IconButton(
                                 key: const Key('open-recovery'),
                                 tooltip: 'Recovery',
@@ -129,10 +130,12 @@ class HomeScreen extends StatelessWidget {
                     SliverToBoxAdapter(
                       child: RestoreBanner(controller: controller),
                     ),
-                  if (!controller.screenOffReady)
+                  if (!controller.wakesOnOpen && !controller.screenOffReady)
                     SliverToBoxAdapter(
                       child: _ScreenOffCard(controller: controller),
                     ),
+                  if (controller.wakesOnOpen && controller.hosts.isNotEmpty)
+                    const SliverToBoxAdapter(child: _OpenWhenAskedCard()),
                   SliverToBoxAdapter(
                     child: _Section('Secrets', entries.length),
                   ),
@@ -567,6 +570,43 @@ class _ScreenOffCard extends StatelessWidget {
                   'a silent notification.',
               controller.fixFullScreen,
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// iPhone: apps cannot keep listening in the background, so the computer
+/// waits for the user to open RPM.
+class _OpenWhenAskedCard extends StatelessWidget {
+  const _OpenWhenAskedCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    return Container(
+      key: const Key('open-when-asked'),
+      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(
+        color: cs.tertiaryContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Open RPM when your computer asks',
+            style: t.titleSmall?.copyWith(color: cs.onTertiaryContainer),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'iPhone apps cannot listen in the background. Your computer '
+            'waits about a minute for you to open RPM, then the request '
+            'shows up here.',
+            style: t.bodyMedium?.copyWith(color: cs.onTertiaryContainer),
+          ),
         ],
       ),
     );

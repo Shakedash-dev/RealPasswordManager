@@ -20,11 +20,17 @@ class KeeperController extends ChangeNotifier {
   /// Builds the relay client for a URL (tests inject an in-memory relay).
   final Relay Function(String url) relayFactory;
 
+  /// iPhone: the app only listens while it is open. The computer is told
+  /// (it waits and asks the user to open the app), and the listener picks
+  /// up what the relay cached while the app was closed.
+  final bool wakesOnOpen;
+
   KeeperController({
     required this.platform,
     required this.vault,
     required this.ui,
     this.relayFactory = _ntfy,
+    this.wakesOnOpen = false,
   });
 
   Keeper? _keeper;
@@ -65,6 +71,7 @@ class KeeperController extends ChangeNotifier {
   File get _keyFile => File('$_dir/keeper_key.bin');
   File get _auditFile => File('$_dir/audit.jsonl');
   File get _relayFile => File('$_dir/relay.txt');
+  File get _seenFile => File('$_dir/relay_seen.json');
 
   /// What answering with the screen off needs (Android): no battery
   /// optimization (Doze cuts the network and kills the service otherwise)
@@ -96,8 +103,14 @@ class KeeperController extends ChangeNotifier {
 
   /// Re-checks the screen-off settings whenever the app comes back to the
   /// front (the user may have just changed them). Needs the Flutter binding.
-  void watchLifecycle() =>
-      _life ??= AppLifecycleListener(onResume: checkBackground);
+  void watchLifecycle() => _life ??= AppLifecycleListener(
+    onResume: () {
+      checkBackground();
+      // iPhone: the stream was frozen while the app was away; reconnect now
+      // and pick up what the computer sent meanwhile.
+      if (wakesOnOpen) _listener?.wake();
+    },
+  );
 
   Future<void> init() async {
     unawaited(checkBackground());
@@ -125,6 +138,7 @@ class KeeperController extends ChangeNotifier {
         onStateChanged: _save,
         onAudit: _onAudit,
         onInternalError: (e, st) => debugPrint('RPM internal error: $e\n$st'),
+        wakesOnOpen: wakesOnOpen,
       );
       await start();
     } catch (e) {
@@ -244,6 +258,9 @@ class KeeperController extends ChangeNotifier {
       relay,
       keeper,
       onStatus: (_) => notifyListeners(),
+      catchUp: wakesOnOpen
+          ? RelayCatchUp(seen: _loadSeen(), onChanged: _saveSeen)
+          : null,
     );
     _listener = l;
     error = null;
@@ -253,6 +270,23 @@ class KeeperController extends ChangeNotifier {
     notifyListeners();
     await l.start();
     notifyListeners();
+  }
+
+  Map<String, int> _loadSeen() {
+    try {
+      if (!_seenFile.existsSync()) return {};
+      return (jsonDecode(_seenFile.readAsStringSync()) as Map).map(
+        (k, v) => MapEntry(k as String, (v as num).toInt()),
+      );
+    } catch (_) {
+      return {};
+    }
+  }
+
+  void _saveSeen(Map<String, int> seen) {
+    try {
+      _atomicWrite(_seenFile, utf8.encode(jsonEncode(seen)));
+    } catch (_) {}
   }
 
   Future<void> stop() async {

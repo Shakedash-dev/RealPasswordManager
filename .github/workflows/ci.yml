@@ -39,6 +39,26 @@ jobs:
       - name: keeper analyze + test
         working-directory: apps/keeper
         run: flutter pub get && flutter analyze && flutter test
+  ios:
+    # The iPhone keeper: release build for devices (not signed: signing needs
+    # the owner's Apple developer account), then integration_test in the app
+    # on a simulator against the real Swift bridge.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+      - name: build for iPhone (unsigned)
+        working-directory: apps/keeper
+        run: flutter pub get && flutter build ios --release --no-codesign
+      - name: integration test on a simulator
+        working-directory: apps/keeper
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r,l in d.items() if 'iOS' in r for x in l if x['name'].startswith('iPhone')))")
+          xcrun simctl boot "$udid"
+          flutter test integration_test -d "$udid"
   desktop:
     # Widget tests, then integration_test inside the real native app on each
     # OS: keyring (macOS sandbox included), pair, save, unlock, clipboard.

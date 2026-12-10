@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:rpm_ui/rpm_ui.dart';
 
@@ -8,9 +10,11 @@ import 'ui/ui_bridge.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
 
-/// Runs in an engine owned by the Application (see RpmApplication.kt), so the
-/// listener keeps running while the activity is gone; the foreground service
-/// keeps the process alive.
+/// Android: runs in an engine owned by the Application (see
+/// RpmApplication.kt), so the listener keeps running while the activity is
+/// gone; the foreground service keeps the process alive.
+/// iPhone: the same channels are served by AppDelegate.swift (Secure
+/// Enclave keys, Face ID / Touch ID); the app listens only while open.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final platform = AndroidKeeperPlatform();
@@ -19,6 +23,7 @@ Future<void> main() async {
     platform: platform,
     vault: vault,
     ui: AppKeeperUi(navigatorKey, platform),
+    wakesOnOpen: Platform.isIOS,
   );
   runApp(KeeperApp(controller: controller, vault: vault));
   await platform.requestNotificationPermission().catchError((_) => false);
