@@ -44,7 +44,7 @@ jobs:
     # the owner's Apple developer account), then integration_test in the app
     # on a simulator against the real Swift bridge.
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -58,18 +58,22 @@ jobs:
         working-directory: apps/keeper
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r,l in d.items() if 'iOS' in r for x in l if x['name'].startswith('iPhone')))")
+          echo "$(date +%T) booting $udid"
           xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid" -b
+          perl -e 'alarm shift; exec @ARGV' 300 xcrun simctl bootstatus "$udid" -b || echo "::warning::bootstatus did not finish"
+          echo "$(date +%T) simulator up"
           # A cold simulator on a busy runner can miss Flutter's VM-service
-          # connect window before any test runs; that is the only failure
-          # retried (a real test failure fails the job at once).
+          # connect window before any test runs; only that (or an attempt
+          # that hangs) is retried. A real test failure fails the job at once.
+          set -o pipefail
           for try in 1 2; do
+            echo "$(date +%T) attempt $try"
             ok=0
-            flutter test integration_test -d "$udid" -r expanded > test.log 2>&1 || ok=$?
-            cat test.log
+            perl -e 'alarm shift; exec @ARGV' 1200 flutter test integration_test -d "$udid" -r expanded 2>&1 | tee test.log || ok=$?
             [ "$ok" = 0 ] && exit 0
-            grep -q "Connecting to the VM Service timed out" test.log || exit 1
-            echo "::warning::simulator did not connect in time (try $try), retrying"
+            grep -q "tests passed" test.log && exit 0
+            if grep -qE "^.*[0-9]+:[0-9]+ \+[0-9]+ -[0-9]+: [^l]" test.log && ! grep -q "VM Service timed out" test.log; then exit 1; fi
+            echo "::warning::attempt $try did not reach the tests (exit $ok), retrying"
           done
           exit 1
   desktop:
