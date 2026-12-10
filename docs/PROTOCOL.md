@@ -77,7 +77,7 @@ Session additions (Dec 2026):
 
 | op | JSON | body in | body out |
 |---|---|---|---|
-| `ping` | - | - | - (`name`, `version`, `recovery` = fingerprint or null, `recovery_pub` hex or null, `restoring` bool) |
+| `ping` | - | - | - (`name`, `version`, `recovery` = fingerprint or null, `recovery_pub` hex or null, `restoring` bool, `wake` = `"open"` for a phone that wakes on open) |
 | `pair_hello` | `name` | - | - |
 | `wrap` | `type`, `label`, `release`?=phone_only, `reason`? | new DEK, exactly 32 bytes | wrapped DEK (`entry_id`, `type`, `release`, `recovery_pub` hex). Refused (`policy`) until the phone has a recovery phrase |
 | `unwrap` | `entry_id`, `reason`? | blob header (or whole blob) | DEK, 32 bytes |
@@ -179,6 +179,22 @@ Pairing over the relay:
    msg2 without the psk, so the host skips it and waits for the next announcement.
 4. Phone confirms the name, stores host static + topics, subscribes to them, answers ok. The pairing
    topics are dropped.
+
+### Phones that wake on open (iPhone, Dec 2026)
+
+An iPhone app cannot keep a connection open in the background, so the keeper only listens while the app is
+open. It says so with `wake: "open"` in the `pair_hello` and `ping` responses; the host stores it
+(`keeper.json` `"wake": "open"`).
+
+- Host: every message of a session to such a phone is published with `Cache: yes`, so the relay keeps it
+  (ntfy.sh keeps messages 12 hours). The host waits up to 80 s for the handshake (`RPM_OPEN_WAIT_MS`) instead of
+  15 s, does not resend (a second copy would be picked up later as a stale prompt), and after 3 s asks the user
+  to open RPM on the phone. Messages from the phone stay `Cache: no`.
+- Phone: every (re)subscribe asks for `since=<now - 90 s>` (Unix seconds). It skips relay message ids it has
+  handled (kept in `relay_seen.json` across restarts) and messages older than 90 s by the relay's time, so the
+  computer has always given up on a request before the phone would act on it.
+- Replays are no easier than before: a cached msg1 is the same ciphertext the relay could already record, the
+  early-data freshness window and ephemeral cache still apply, and handled ids are never served twice.
 
 Limits of the public ntfy.sh server: a daily message quota per IP (the number is not documented; the sandbox
 hit it during development), rate limits, 4 KB messages. One command costs roughly 4 to 8 relay messages; large

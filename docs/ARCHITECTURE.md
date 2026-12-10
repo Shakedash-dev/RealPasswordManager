@@ -18,7 +18,7 @@ crypto labels, file formats, store folder and app ids too, so installs and data 
 | Smash-and-grab stealer on host (copies the files and leaves) | Ciphertext blobs + metadata index. The computer key is in the login keyring, not in the folder, where a keyring exists | Blocked if the key was in the keyring. If it was in the file (no keyring), the copy can open at most one session before the session ratchet blocks both copies (section 5); it still needs a fingerprint and the number pick for every secret |
 | Same-user malware that also reads the unlocked keyring | The computer key | Not blocked by the keyring. The ratchet detects a copy used from another machine and blocks the computer; malware staying on the real computer is the RAT row |
 | Resident malware on host (RAT), long window | Every secret revealed during the window, plus the ability to request reveals | Reduced, not blocked |
-| Stolen phone, locked | Nothing (Keystore keys need biometric per use) | Blocked |
+| Stolen phone, locked | Nothing (Keystore / Secure Enclave keys need biometric per use) | Blocked |
 | Stolen phone + host | Entries the attacker can biometric-approve | Needs your biometric |
 | Malware inside the keeper app on the phone | DEKs unwrapped while it is there, never the blobs (they live on the host), never host-released plaintext. Does see TOTP seeds and `phone_only` secrets when used (decrypted on the phone) | Blocked without the host's blobs |
 | Relay operator / network attacker | Ciphertext, timing, IP addresses, sizes. Can drop or delay messages | Cannot read or forge (Noise end to end). Can deny service |
@@ -28,7 +28,7 @@ crypto labels, file formats, store folder and app ids too, so installs and data 
 | Recovery phrase + host or host backup | Everything recoverable | How the phrase is stored is the owner's call; offline paper is safest |
 
 Explicit non-goals (v1): cloud backup, defending against a RAT you actively feed, host-side metadata privacy
-(labels/URLs in the index are plaintext), iOS.
+(labels/URLs in the index are plaintext). (iOS was a non-goal until Dec 2026; see section 5.)
 
 Known residual risks (accepted, documented):
 1. Plaintext exists on the host at the moment of use (autofill, clipboard, file write). Unavoidable for passwords.
@@ -46,8 +46,8 @@ Known residual risks (accepted, documented):
 packages/rpm_core     pure Dart. Formats, envelope crypto, Noise, protocol, keeper logic. No I/O of its own.
 packages/rpm_ui       shared Flutter design: theme (cobalt, Red Hat fonts), widgets, Split Key logo.
 apps/host             local store + `RpmHost` (every host operation) + the `realpm` CLI on top of it.
-apps/desktop          Flutter desktop app (Linux first; Windows, macOS built in CI) on the same `RpmHost`.
-apps/keeper           Flutter (Android first, iOS later). UI, pairing, approval, Keystore bridge.
+apps/desktop          Flutter desktop app (Linux, Windows, macOS) on the same `RpmHost`.
+apps/keeper           Flutter (Android and iPhone). UI, pairing, approval, Keystore / Secure Enclave bridge.
 docs/                 this file
 ```
 
@@ -59,6 +59,10 @@ testable without a phone. Android supplies `AndroidKeystoreVault` (Kotlin platfo
 ```
 Android Keystore key  K_e   one per entry, AES-256-GCM, non-exportable, StrongBox if present,
                             setUserAuthenticationRequired, per-use (timeout 0), invalidated on new biometric enroll
+iPhone instead:       one Secure Enclave P-256 key per entry, non-exportable, biometryCurrentSet (Face ID /
+                      Touch ID on every open, invalidated on new enrollment), +devicePasscode for biometric+pin.
+                      Wrap = ECIES (X9.63 SHA-256, AES-GCM) of SHA-256(AAD) || DEK to its public key; open checks
+                      the hash, so the AAD is bound as with GCM. The phone asks for Face ID before wrapping too.
 DEK                   random 256-bit per entry, wrapped by K_e (AAD = entry_id || version)
 payload               encrypted with DEK, chunked STREAM construction (XChaCha20-Poly1305), 64 KiB chunks
 ```
@@ -131,13 +135,31 @@ shows it. Re-presenting the current token is allowed so a lost reply cannot lock
 the files are copied, the copy and the real computer can each get through about once before one falls behind and
 is caught. Unblocking = remove the computer on the phone and pair again.
 
-The computer key itself goes into the Secret Service login keyring (`secret-tool`) when one is available; host.json
-then only names the keyring entry. An older host.json with the key is moved into the keyring on first use.
+The computer key itself goes into the OS keyring when one is available; host.json then only names the entry:
+the Secret Service login keyring (`secret-tool`) on Linux, the login keychain on macOS (Security.framework, so the
+sandboxed app can use it too), and on Windows a DPAPI-sealed copy in `host.key` (bound to the Windows user on that
+machine; a copy of the file opens nowhere else). An older host.json with the key is moved into the keyring on first use.
 `RPM_KEYRING=0` keeps it in the file. The ratchet state is persisted on the phone, so restarting the app does not
 reset it.
 
 Limits (owner's decision, Dec 2026): no lockout after denied requests, and at most 100 prompts per computer per
 minute (was 10 a minute plus a 5-minute pause after 3 denials). The lockout code stays, off by default.
+
+### iPhone (owner's request, Dec 2026)
+
+The keeper app also runs on iPhone. iOS does not let an app keep a connection open in the background, and push
+notifications would need an Apple developer account and a push service (not set up yet). So an iPhone only
+listens while RPM is open, and the protocol catches up (PROTOCOL.md, "Phones that wake on open"):
+- The phone tells the computer at pairing and ping (`wake: open`). The computer then has the relay cache its
+  messages to the phone, waits up to 80 s instead of 15 s, and asks the user to open RPM on the phone (CLI line,
+  desktop overlay). When the app opens it subscribes with `since` = 90 s back and answers the waiting request.
+- It skips relay ids it has handled (persisted) and anything older than 90 s, so no request is handled twice
+  and none after the computer gave up.
+- Same keys model as Android, on the Secure Enclave (section 3). The app is hidden in the app switcher on secret
+  screens (Android: FLAG_SECURE). Files are in Application Support, excluded from backup (the enclave keys they
+  refer to never leave the phone).
+- Later, with an Apple developer account: push notifications ("Request from work-laptop") so the phone does not
+  have to be opened first. The catch-up path stays and serves the tap on the notification.
 
 ### Speed
 
@@ -185,9 +207,14 @@ Types: `password`, `totp`, `note`, `seed_phrase`, `file`, `bytes`.
 
 ## 7. Host
 
-- Store: `~/.local/share/rpm/` -> `index.json` (id, label, type, tags, url, created) + `blobs/<id>.rpmblob`. Mode 0700/0600.
+- Store: `~/.local/share/rpm/` (Linux, macOS CLI; the sandboxed macOS app uses its container), `%LOCALAPPDATA%\RPM`
+  (Windows) -> `index.json` (id, label, type, tags, url, created) + `blobs/<id>.rpmblob`. Mode 0700/0600.
 - No secret ever cached. Plaintext buffers zeroed after use (best effort in Dart).
-- Sinks for host-released secrets: `--stdout`, `--clip` (auto-clear 15 s), `--type` (xdotool/ydotool), `--out FILE` (0600).
+- Sinks for host-released secrets: `--stdout`, `--clip` (auto-clear 15 s), `--type`, `--out FILE` (0600).
+  Clipboard: wl-copy / xclip / xsel, pbcopy on macOS, PowerShell on Windows (marked to stay out of clipboard history
+  and cloud sync). Typing: wtype / ydotool / xdotool, osascript on macOS (needs Accessibility permission), PowerShell
+  SendKeys on Windows. The secret always goes to the helper on stdin, never on its command line. On Windows the 0600
+  modes do not apply; the store inherits the user profile's access rules (that user, SYSTEM, administrators).
 - `realpm show` (text types) displays the host-released plaintext in the terminal's alternate screen and clears it on
   Enter, Ctrl-C or after 30 s, so it is not left in scrollback (owner's choice, Dec 2026; earlier `show` displayed on
   the phone). `realpm show --show-on-phone` uses reveal mode `phone`: the phone displays it and nothing is sent back.
@@ -252,6 +279,7 @@ nothing on the host expects the phrase.
 | 6 | Recovery key, audit log, rate limits | tests |
 | 7 | UI/UX pass | screenshots, design review |
 | 8 | Desktop app, phone home + approval redesign | controller + widget tests against a software phone, real Linux binary under Xvfb, CI builds |
+| 9 | iPhone keeper, Windows and macOS hosts | catch-up tests, simulator integration test of the Swift bridge, e2e + keyring + in-app tests on Windows and macOS runners |
 
 ## 10. Future: groups and sharing (not v1, but v1 must not block it)
 
@@ -271,6 +299,9 @@ Sketch, so v1 formats leave room:
 ## 11. What cannot be verified in this sandbox
 
 Real Android Keystore + biometric behaviour, StrongBox, foreground service survival under Doze, FLAG_SECURE on the secret
-screens. Those need a physical phone.
-The Windows and macOS desktop builds are compiled in CI but have not been run (no such machines here).
+screens. Those need a physical phone. Same on iPhone for the Secure Enclave and Face ID: CI runs the Swift bridge on a
+simulator, which has neither, so software keys without user presence stand in there (simulator builds only).
+Windows and macOS are checked in CI on real runners: `realpm` end to end against a software phone, the OS keyring
+(DPAPI, keychain) and clipboard tests, and an integration test inside the real desktop app (sandboxed on macOS). Not
+covered there: typing into another window (needs a desktop session and, on macOS, Accessibility permission).
 Code is written against documented APIs and kept thin so the untested surface is small.

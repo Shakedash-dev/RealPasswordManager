@@ -13,9 +13,9 @@
 Your vault sits on your computer as ciphertext. The keys stay on your phone.<br>
 Each secret needs its own fingerprint, and you approve each one.
 
-![version](https://img.shields.io/badge/version-0.1.2-2D4BF0?style=flat-square)
+![version](https://img.shields.io/badge/version-0.1.3-2D4BF0?style=flat-square)
 ![platforms](https://img.shields.io/badge/desktop-Linux%20%7C%20Windows%20%7C%20macOS-0E1116?style=flat-square)
-![phone](https://img.shields.io/badge/phone-Android-0E1116?style=flat-square)
+![phone](https://img.shields.io/badge/phone-Android%20%7C%20iPhone-0E1116?style=flat-square)
 ![crypto](https://img.shields.io/badge/transport-Noise%20IK-2D4BF0?style=flat-square)
 ![master key](https://img.shields.io/badge/master%20key-none-success?style=flat-square)
 
@@ -51,7 +51,7 @@ RPM splits **where the data lives** from **where the keys live**, and has no mas
 
 | | 💻 Computer (host) | 📱 Phone (keeper) |
 |---|---|---|
-| **Holds** | Encrypted blobs + a label index | One hardware key per secret (Android Keystore / StrongBox) |
+| **Holds** | Encrypted blobs + a label index | One hardware key per secret (Android Keystore / StrongBox, iPhone Secure Enclave) |
 | **Can do alone** | Nothing: it only has ciphertext | Nothing: it doesn't have the blobs |
 | **Unlocks** | — | **One** secret per fingerprint, with no time window |
 
@@ -79,7 +79,7 @@ sequenceDiagram
 |---|---|---|
 | 🦠 Stealer copies your files and leaves | Offline brute force of the master password | **Ciphertext only.** The computer key lives in the OS keyring, and copied files are caught by the session ratchet |
 | 🐀 Malware waits for you to unlock | **Everything** | Only the secrets you approve while it's there |
-| 📱 Phone stolen (locked) | n/a | Nothing: every Keystore key needs a fingerprint per use |
+| 📱 Phone stolen (locked) | n/a | Nothing: every Keystore / Secure Enclave key needs a fingerprint or Face ID per use |
 | 🌐 Relay operator / network attacker | n/a | Can't read or forge anything (Noise end to end) |
 | 🎭 Malware asks for "Bank" while showing "Wiki" | n/a | The phone shows the label from **its own** registry, never from the computer |
 
@@ -156,8 +156,8 @@ pair again. Lose the phone? Type the phrase on a new one. Neither one alone open
 ## 📦 What's here
 
 ```text
-apps/keeper      📱 Android app: one hardware key per secret, a fingerprint for each use
-apps/desktop     🖥️ Desktop app (Linux; Windows and macOS builds from CI)
+apps/keeper      📱 Android + iPhone app: one hardware key per secret, a fingerprint / Face ID for each use
+apps/desktop     🖥️ Desktop app (Linux, Windows, macOS)
 apps/host        ⌨️ the `realpm` command line tool, same store as the desktop app
 packages/rpm_core  🔐 protocol + crypto (Noise IK/IKpsk2, envelope crypto, keeper logic)
 packages/rpm_ui    🎨 shared design (theme, fonts, Split Key logo)
@@ -168,14 +168,26 @@ docs/            📚 ARCHITECTURE.md · PROTOCOL.md · DESIGN.md
 
 ## 🚀 Install
 
-**Phone:** install `rpm-keeper.apk` (from the CI artifacts or a release). After pairing, open the **"Works with the
+### 📱 Phone
+
+**Android:** install `rpm-keeper.apk` (from the CI artifacts or a release). After pairing, open the **"Works with the
 screen off"** card on the home screen and allow both items (battery and full-screen alerts). Otherwise requests only
 show up once you turn the screen on.
+
+**iPhone:** build and install from `apps/keeper` with Xcode (`flutter build ios`, then run on your phone with your
+Apple ID as the signing team), or through TestFlight once it is published. Each secret lives in the **Secure
+Enclave** and every unlock asks for **Face ID / Touch ID**.
+
+> [!NOTE]
+> iPhone apps can't listen in the background. When your computer asks, it says **"Open RPM on your iPhone"** and
+> waits about a minute; open the app and the request is there. (Push notifications are planned.)
+
+### 💻 Computer
 
 **Ubuntu / Debian** (desktop app + `realpm`, with a start-menu entry and icon):
 
 ```bash
-sudo apt install ./realpm_0.1.2_amd64.deb
+sudo apt install ./realpm_0.1.3_amd64.deb
 ```
 
 **Any Linux, no root** (installs to `~/.local`):
@@ -184,17 +196,25 @@ sudo apt install ./realpm_0.1.2_amd64.deb
 tar xzf rpm-linux-x64.tar.gz && ./rpm/install.sh
 ```
 
-Then open **RPM** from the app menu, or pair from the terminal:
+Uninstall with `sudo apt remove realpm` or `./rpm/install.sh --remove`.
+
+**Windows:** unzip `rpm-windows` (from the CI artifacts or a release) and run `rpm_desktop.exe`; `realpm.exe` is
+the command line tool. Your computer's key is sealed to your Windows account with DPAPI, and the store lives in
+`%LOCALAPPDATA%\RPM`.
+
+**macOS:** open `RPM.app` from `rpm-macos` (it is not notarized yet: right-click → Open the first time). The CLI
+is `realpm` in the same download. The computer's key goes into your login keychain. For `realpm get --type`,
+allow your terminal under *System Settings → Privacy & Security → Accessibility*.
+
+Then open **RPM**, or pair from the terminal:
 
 ```bash
 realpm pair
 ```
 
-Uninstall with `sudo apt remove realpm` or `./rpm/install.sh --remove`.
-
 > [!IMPORTANT]
 > The phone and the computer must run the same version. The protocol changed in Dec 2026 (number pick, session
-> ratchet), so update both together. Existing pairings keep working.
+> ratchet, iPhone catch-up), so update both together. Existing pairings keep working.
 
 ### ⌨️ Everyday use
 
@@ -217,7 +237,7 @@ RPM doesn't promise more than it does:
 - Malware that stays on your computer gets **what you approve while it's there**, not the rest of your vault.
 - The relay can delay or drop messages (denial of service), but it can't read or forge them.
 - Recovery phrase + host backup = everything. Store the phrase offline.
-- Real Android Keystore, Doze and OEM battery-saver behaviour, and the Windows/macOS builds, still need testing on real devices.
+- Real Android Keystore, iPhone Secure Enclave / Face ID, Doze and OEM battery-saver behaviour still need testing on real phones. Windows and macOS are tested in CI on real machines (except typing into other windows).
 
 The full threat model is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and the wire format is in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 
