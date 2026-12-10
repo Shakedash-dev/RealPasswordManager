@@ -294,9 +294,10 @@ class FakeNtfyServer {
       if (req.headers.value('cache') != 'no') _cache.add(msg);
       for (final (ts, sock) in _subs.toList()) {
         if (ts.contains(topic)) {
+          // No flush per message: two publishes flushing one socket at once
+          // throws, and the message would be lost. Writes queue in order.
           try {
             sock.write('${jsonEncode(msg)}\n');
-            await sock.flush();
           } catch (_) {}
         }
       }

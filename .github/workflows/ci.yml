@@ -3,19 +3,6 @@ on:
   push:
   pull_request:
 jobs:
-  windows-trace:
-    # TEMPORARY: traces the relay reconnect test on Windows.
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
-        with:
-          sdk: 3.14.2
-      - working-directory: packages/rpm_core
-        shell: bash
-        env:
-          RPM_TRACE: '1'
-        run: dart pub get && dart test test/ntfy_test.dart -r expanded
   dart:
     # rpm_core and the `realpm` e2e tests (real binary <-> software phone over
     # a local relay), plus the OS keyring and clipboard tests, on each OS.
