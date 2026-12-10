@@ -8,6 +8,7 @@ environment:
 
 dependencies:
   args: ^2.6.0
+  ffi: ^2.2.0
   qr: ^4.0.1
   rpm_core:
     path: ../../packages/rpm_core

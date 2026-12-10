@@ -5,6 +5,10 @@ import 'dart:typed_data';
 
 import 'package:rpm_core/rpm_core.dart';
 
+import 'os_keyring.dart';
+
+export 'os_keyring.dart' show MacKeychainStash, DpapiStash;
+
 class StoreException implements Exception {
   final String message;
   StoreException(this.message);
@@ -133,20 +137,33 @@ class HostStore {
 
   /// RPM_KEYRING=0 keeps the key in host.json even if a keyring exists.
   static HostStore fromEnv(Map<String, String> env) {
-    final stash = env['RPM_KEYRING'] == '0' ? null : KeyStash.detect();
+    final dir = defaultDir(env);
+    final stash = env['RPM_KEYRING'] == '0' ? null : KeyStash.detect(dir);
+    return HostStore(dir, stash: stash);
+  }
+
+  /// `$RPM_HOME`, else `$XDG_DATA_HOME/rpm`, else `~/.local/share/rpm` on
+  /// Linux and macOS, `%LOCALAPPDATA%\RPM` on Windows (or an existing
+  /// `%USERPROFILE%\.local\share\rpm` from an earlier build).
+  static Directory defaultDir(Map<String, String> env) {
     final h = env['RPM_HOME'];
-    if (h != null && h.isNotEmpty) {
-      return HostStore(Directory(h), stash: stash);
-    }
+    if (h != null && h.isNotEmpty) return Directory(h);
     final xdg = env['XDG_DATA_HOME'];
-    final home = env['HOME'] ?? env['USERPROFILE'];
-    if (xdg != null && xdg.isNotEmpty) {
-      return HostStore(Directory('$xdg/rpm'), stash: stash);
+    if (xdg != null && xdg.isNotEmpty) return Directory('$xdg/rpm');
+    if (Platform.isWindows) {
+      final profile = env['USERPROFILE'];
+      if (profile != null) {
+        final old = Directory('$profile\\.local\\share\\rpm');
+        if (File('${old.path}\\host.json').existsSync()) return old;
+      }
+      final local = env['LOCALAPPDATA'];
+      if (local != null && local.isNotEmpty) return Directory('$local\\RPM');
     }
+    final home = env['HOME'] ?? env['USERPROFILE'];
     if (home == null) {
       throw StoreException('cannot find home directory; set RPM_HOME');
     }
-    return HostStore(Directory('$home/.local/share/rpm'), stash: stash);
+    return Directory('$home/.local/share/rpm');
   }
 
   File get _hostFile => File('${dir.path}/host.json');
@@ -466,9 +483,18 @@ abstract class KeyStash {
   Future<bool> save(String id, String secret);
   Future<String?> load(String id);
 
-  /// The Secret Service (GNOME Keyring, KWallet) through `secret-tool`,
-  /// when installed. Nothing on other systems yet.
-  static KeyStash? detect() {
+  /// The OS keyring: Secret Service through `secret-tool` on Linux (when
+  /// installed), the login keychain on macOS, DPAPI on Windows (sealed key
+  /// kept in [dir]/host.key).
+  static KeyStash? detect(Directory dir) {
+    if (Platform.isMacOS) {
+      return MacKeychainStash.available() ? MacKeychainStash() : null;
+    }
+    if (Platform.isWindows) {
+      return DpapiStash.available()
+          ? DpapiStash(File('${dir.path}${Platform.pathSeparator}host.key'))
+          : null;
+    }
     if (!Platform.isLinux) return null;
     try {
       // No arguments: prints usage, exit 2. Missing: ProcessException.

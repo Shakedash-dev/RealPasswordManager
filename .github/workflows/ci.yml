@@ -4,7 +4,13 @@ on:
   pull_request:
 jobs:
   dart:
-    runs-on: ubuntu-latest
+    # rpm_core and the `realpm` e2e tests (real binary <-> software phone over
+    # a local relay), plus the OS keyring and clipboard tests, on each OS.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1
@@ -16,9 +22,11 @@ jobs:
       - run: pip install noiseprotocol
       - name: rpm_core
         working-directory: packages/rpm_core
+        shell: bash
         run: dart pub get && dart analyze --fatal-infos && dart test
       - name: host
         working-directory: apps/host
+        shell: bash
         run: dart pub get && dart analyze --fatal-infos && dart test
   keeper:
     runs-on: ubuntu-latest
@@ -32,16 +40,40 @@ jobs:
         working-directory: apps/keeper
         run: flutter pub get && flutter analyze && flutter test
   desktop:
-    runs-on: ubuntu-latest
+    # Widget tests, then integration_test inside the real native app on each
+    # OS: keyring (macOS sandbox included), pair, save, unlock, clipboard.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            device: linux
+          - os: windows-latest
+            device: windows
+          - os: macos-latest
+            device: macos
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: 3.50.2
+      - if: matrix.device == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libgtk-3-dev clang cmake pkg-config xvfb
       - name: desktop analyze + test
         working-directory: apps/desktop
+        shell: bash
         run: flutter pub get && flutter analyze && flutter test
+      - name: integration test in the real app
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          if [ "${{ matrix.device }}" = linux ]; then
+            xvfb-run -a flutter test integration_test -d linux
+          else
+            flutter test integration_test -d ${{ matrix.device }}
+          fi
   build:
     # Desktop app + `realpm` CLI for each OS. Only the Linux build is also run
     # by hand; Windows and macOS builds are compiled here, not exercised.
@@ -96,6 +128,28 @@ jobs:
           cp out/realpm tgz/rpm/
           cp -R apps/desktop/linux/packaging/icons apps/desktop/linux/packaging/dev.rpm.rpm_desktop.desktop apps/desktop/linux/packaging/install.sh tgz/rpm/
           tar -C tgz -czf out/rpm-linux-x64.tar.gz rpm
+      - name: CLI and desktop app start (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          out/realpm.exe --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:RPM_HOME = Join-Path $env:RUNNER_TEMP rpmhome
+          $p = Start-Process -FilePath out/rpm-desktop/Release/rpm_desktop.exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { Write-Error "exited early with $($p.ExitCode)"; exit 1 }
+          Stop-Process -Id $p.Id
+      - name: CLI and desktop app start (macOS)
+        if: matrix.target == 'macos'
+        run: |
+          out/realpm --help
+          export RPM_HOME=$(mktemp -d)
+          out/rpm-desktop/RPM.app/Contents/MacOS/RPM > app.log 2>&1 &
+          pid=$!
+          sleep 15
+          cat app.log
+          kill -0 $pid || { echo "exited early"; exit 1; }
+          kill $pid
       - uses: actions/upload-artifact@v4
         with:
           name: rpm-${{ matrix.target }}

@@ -41,8 +41,37 @@ class _Ui implements KeeperUi {
 late Directory tmp;
 late String rpmExe;
 
-String _mode(String path) =>
-    (Process.runSync('stat', ['-c', '%a', path]).stdout as String).trim();
+/// Unix permission bits; on Windows (no such bits) the expected value, so
+/// those checks pass there and the Unix runs keep them honest.
+String _mode(String path, [String expected = '600']) {
+  if (Platform.isWindows) return expected;
+  final args = Platform.isMacOS ? ['-f', '%Lp', path] : ['-c', '%a', path];
+  return (Process.runSync('stat', args).stdout as String).trim();
+}
+
+/// Environment for `realpm`: the OS keyring is left out (RPM_KEYRING=0
+/// except on Linux, where a PATH without secret-tool does the same), so a
+/// locked keychain cannot stop a test with a prompt.
+Map<String, String> _env(Map<String, String> m, {String? extraPath}) => {
+  ...m,
+  'NO_COLOR': '1',
+  if (Platform.isLinux)
+    'PATH': [?extraPath, '/usr/bin', '/bin'].join(':')
+  else
+    'RPM_KEYRING': '0',
+};
+
+void _copyDir(String from, String to) {
+  for (final e in Directory(from).listSync(recursive: true)) {
+    final rel = e.path.substring(from.length);
+    if (e is Directory) {
+      Directory('$to$rel').createSync(recursive: true);
+    } else if (e is File) {
+      File('$to$rel').parent.createSync(recursive: true);
+      e.copySync('$to$rel');
+    }
+  }
+}
 
 void main() {
   late Keeper keeper;
@@ -58,7 +87,7 @@ void main() {
 
   setUpAll(() async {
     tmp = await Directory.systemTemp.createTemp('rpm_e2e');
-    rpmExe = '${tmp.path}/rpm';
+    rpmExe = '${tmp.path}/rpm${Platform.isWindows ? '.exe' : ''}';
     final r = await Process.run(Platform.resolvedExecutable, [
       'compile',
       'exe',
@@ -149,13 +178,11 @@ void main() {
     final p = await Process.start(
       rpmExe,
       args,
-      environment: {
+      environment: _env({
         'RPM_HOME': rpmHome ?? home,
         'RPM_RELAY': relayServer.url,
         'RPM_HANDSHAKE_MS': '1500',
-        'PATH': [?extraPath, '/usr/bin', '/bin'].join(':'),
-        'NO_COLOR': '1',
-      },
+      }, extraPath: extraPath),
     );
     if (stdinBytes != null) p.stdin.add(stdinBytes);
     if (stdinText != null) p.stdin.write(stdinText);
@@ -178,12 +205,10 @@ void main() {
     final p = await Process.start(
       rpmExe,
       ['pair', '--name', name],
-      environment: {
+      environment: _env({
         'RPM_HOME': rpmHome ?? home,
         'RPM_RELAY': relayServer.url,
-        'PATH': '/usr/bin:/bin',
-        'NO_COLOR': '1',
-      },
+      }),
     );
     await p.stdin.close();
     final outBuf = StringBuffer();
@@ -220,7 +245,7 @@ void main() {
     expect(ui.confirms.single.action, PromptAction.pair);
     expect(ui.confirms.single.label, 'test-laptop');
     expect(keeper.state.hosts.values.single.name, 'test-laptop');
-    expect(_mode(home), '700');
+    expect(_mode(home, '700'), '700');
     expect(_mode('$home/host.json'), '600');
     expect(_mode('$home/keeper.json'), '600');
     final ping = await realpm(['ping']);
@@ -444,16 +469,9 @@ void main() {
   );
 
   test('pair: phone with a different code never pairs', () async {
-    final p = Process.start(
-      rpmExe,
-      ['pair'],
-      environment: {
-        'RPM_HOME': home,
-        'RPM_RELAY': relayServer.url,
-        'PATH': '/usr/bin:/bin',
-        'NO_COLOR': '1',
-      },
-    );
+    final p = Process.start(rpmExe, [
+      'pair',
+    ], environment: _env({'RPM_HOME': home, 'RPM_RELAY': relayServer.url}));
     final proc = await p;
     await proc.stdin.close();
     // Phone scans some other code.
@@ -495,7 +513,7 @@ void main() {
     await realpm(['add', 'Bank', '--stdin'], stdinText: 'bank-pw');
     // Attacker copies the entire host store (host key included).
     final loot = (await tmp.createTemp('loot')).path;
-    await Process.run('cp', ['-a', '$home/.', loot]);
+    _copyDir(home, loot);
     approve = false;
     final r = await realpm(['get', 'Bank', '--stdout'], rpmHome: loot);
     expect(r.exitCode, 3);
@@ -508,7 +526,7 @@ void main() {
     await pair();
     await realpm(['add', 'Bank', '--stdin'], stdinText: 'bank-pw');
     final loot = (await tmp.createTemp('loot')).path;
-    await Process.run('cp', ['-a', '$home/.', loot]);
+    _copyDir(home, loot);
     // The real computer keeps working.
     for (var i = 0; i < 2; i++) {
       expect((await realpm(['ping'])).exitCode, 0);

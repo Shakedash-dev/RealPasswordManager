@@ -102,9 +102,10 @@ class Rig {
   DesktopController controller([
     String name = 'home',
     bool persistent = true,
+    KeyStash? stash,
   ]) => DesktopController(
     RpmHost(
-      HostStore(Directory("${tmp.path}/$name")),
+      HostStore(Directory("${tmp.path}/$name"), stash: stash),
       relay: relay.url,
       persistent: persistent,
     ),
